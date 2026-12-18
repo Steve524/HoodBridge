@@ -11,7 +11,21 @@ The game is found through Steam unless --exe or HOOD_EXE names it.
 import ctypes, os, re, shutil, subprocess, sys, threading, time, pathlib, winreg
 from ctypes import wintypes as W
 
-USERDATA = pathlib.Path(os.environ["APPDATA"]) / "Godot" / "app_userdata" / "HOOD"
+# Some MCP clients start servers with a trimmed environment (no APPDATA,
+# LOCALAPPDATA or USERPROFILE). Ask Windows for those folders instead, and
+# hand them to the game: Godot finds user:// (saves, mods) through APPDATA.
+_FOLDERS = {"APPDATA": 26, "LOCALAPPDATA": 28, "USERPROFILE": 40}  # CSIDL ids
+
+
+def _folder(name):
+    if os.environ.get(name):
+        return os.environ[name]
+    buf = ctypes.create_unicode_buffer(260)
+    ctypes.windll.shell32.SHGetFolderPathW(None, _FOLDERS[name], None, 0, buf)
+    return buf.value
+
+
+USERDATA = pathlib.Path(_folder("APPDATA")) / "Godot" / "app_userdata" / "HOOD"
 SETTINGS = USERDATA / "settings.cfg"
 BACKUP = USERDATA / "settings.cfg.hoodbridge-backup"
 GODOT_LOG = USERDATA / "logs" / "godot.log"
@@ -84,6 +98,9 @@ def start(exe, game_args, visible=False, env=None):
     """Starts HOOD windowed and returns its Popen. A background thread hides the
     window and puts the player's settings back once the game has read them."""
     log_mtime = GODOT_LOG.stat().st_mtime if GODOT_LOG.exists() else 0
+    env = dict(os.environ if env is None else env)
+    for name in _FOLDERS:
+        env.setdefault(name, _folder(name))
     force_windowed()
     try:
         si = subprocess.STARTUPINFO()
