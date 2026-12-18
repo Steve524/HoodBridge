@@ -61,7 +61,7 @@ args = ['C:\path\to\HoodBridge\hood_mcp.py']
 2. `wait_for_world`, then any game tool.
 3. `stop_game` when done. The game also closes when your client disconnects.
 
-Your saves are never touched in a solo session. HOOD's saved fullscreen setting overrides the windowed flag, so the launcher turns `fullscreen` off in `settings.cfg` while the game boots and restores it right after.
+The default solo session never saves. With `menu: true` the game runs normally, so anything you load or start from the menu can read and write your real saves. HOOD's saved fullscreen setting overrides the windowed flag, so the launcher turns `fullscreen` off in `settings.cfg` while the game boots and restores it right after.
 
 ## Tools
 

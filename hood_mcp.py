@@ -147,7 +147,10 @@ class Game:
             raise RuntimeError("HOOD isn't running. Call start_game first.")
         if self.bridge is None:
             raise RuntimeError("Not connected to the game. Call stop_game, then start_game.")
-        timeout = max(60.0, float(args.get("timeout_s", 0) or 0) + 30.0)
+        # Tools that wait in game (wait_for_world's timeout_s, default 120; press_action's
+        # seconds) get that long plus a margin before the call counts as lost.
+        waits = float(args.get("timeout_s", 120 if name == "wait_for_world" else 0) or 0) + float(args.get("seconds", 0) or 0)
+        timeout = 60.0 + waits
         try:
             reply = self.bridge.request("tools/call", {"name": name, "parameters": args}, timeout)
         except (OSError, ConnectionError, ValueError) as e:
@@ -203,7 +206,7 @@ def handle(msg):
 def main():
     out = sys.stdout
     try:
-        for line in sys.stdin:
+        for line in sys.stdin.buffer:  # bytes: MCP is UTF-8, not the console code page
             line = line.strip()
             if not line:
                 continue
