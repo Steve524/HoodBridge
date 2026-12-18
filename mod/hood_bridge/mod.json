@@ -1,0 +1,12 @@
+{
+  "id": "hood_bridge",
+  "name": "HoodBridge",
+  "version": "0.1.0",
+  "author": "Steven",
+  "description": "GABP bridge for GABS: lets AI tools inspect and drive the game over a local, token-protected connection. Idle unless GABS starts the game.",
+  "entry": "main.gd",
+  "kind": "client",
+  "mod_api": 1,
+  "game_version": "0.14.38",
+  "permissions": ["network", "files", "hidden_code"]
+}
