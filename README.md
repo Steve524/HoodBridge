@@ -1,3 +1,5 @@
+<p align="center"><img src="assets/banner.svg" alt="HoodBridge" width="100%"></p>
+
 # HoodBridge
 
 An MCP bridge for [HOOD](https://store.steampowered.com/app/5165390/HOOD/), built the same way as RimBridgeServer: a HOOD mod runs a [GABP](https://github.com/pardeike/GABP) server inside the game, and [GABS](https://github.com/pardeike/GABS) turns it into MCP tools.
