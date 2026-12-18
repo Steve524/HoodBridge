@@ -17,7 +17,7 @@ import launch  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 MOD_SRC = ROOT / "mod" / "hood_bridge"
-USERDATA = pathlib.Path(os.environ["APPDATA"]) / "Godot" / "app_userdata" / "HOOD"
+USERDATA = launch.USERDATA
 MOD_DEST = USERDATA / "mods" / "hood_bridge"
 MODS_CFG = USERDATA / "mods.cfg"
 GABS_DIR = ROOT / "gabs"
