@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1280" height="320" viewBox="0 0 1280 320">
+  <title>HoodBridge</title>
+  <desc>MCP bridge for HOOD. A neon terminal connects to a suspension bridge over a moonlit city waterfront.</desc>
+  <defs>
+    <radialGradient id="sky" cx="79%" cy="62%" r="59%">
+      <stop stop-color="#bc427f"/>
+      <stop offset=".39" stop-color="#48295c"/>
+      <stop offset=".85" stop-color="#111431"/>
+      <stop offset="1" stop-color="#0a1025"/>
+    </radialGradient>
+    <linearGradient id="moon" x2="0" y2="1">
+      <stop stop-color="#ffe2a2"/>
+      <stop offset="1" stop-color="#ff5488"/>
+    </linearGradient>
+    <pattern id="lights" width="32" height="44" patternUnits="userSpaceOnUse">
+      <path fill="#555087" d="M0 0h5v7H0zM20 12h5v7h-5zM10 24h5v7h-5zM0 24h5v7H0z"/>
+      <path fill="#ff9c86" d="M10 0h5v7h-5zM20 36h5v5h-5z"/>
+    </pattern>
+    <path id="blocks" d="M685 248v-60h32v-30h30v-40h12v-12h24v12h8v88h16v-49h43v30h22v-87h10V81h8V55h4v26h9v19h9v86h20v-44h36v28h20v-44h44v44h24v-21h32v-40h16V95h26v14h12v82h18V72h12V58h26v14h12v60h22V93h28v155z"/>
+    <g id="tower">
+      <path fill="#080c21" d="M-17 254v-12h6V112h-4v-9h4V92h7v11h8V92h7v11h4v9h-4v130h6v12z"/>
+      <path stroke="#5dfbe4" stroke-width="3" d="M-10 105v105M10 105v105M-14 105h28"/>
+      <path fill="#ff648b" d="M-12 89h9v5h-9zM3 89h9v5H3z"/>
+    </g>
+  </defs>
+
+  <path fill="url(#sky)" d="M0 0h1280v320H0z"/>
+  <path fill="#ffdabd" d="M723 51h4v4h-4zM820 84h3v3h-3zM1110 36h4v4h-4zM1202 77h3v3h-3zM633 90h3v3h-3zM940 33h3v3h-3z"/>
+  <circle cx="1014" cy="126" r="81" fill="url(#moon)"/>
+  <path stroke="#883467" stroke-width="5" d="M932 116h164m-164 14h164m-164 16h164m-164 18h164"/>
+  <use xlink:href="#blocks" fill="#1c193c"/>
+  <use xlink:href="#blocks" fill="url(#lights)"/>
+  <path fill="#0b0e24" d="M612 249v-24h48v-26h42v14h64v-22h39v34h58v-17h54v-19h51v36h59v-29h30v-21h27v38h68v-43h39v-28h38v31h51v76z"/>
+
+  <!-- Suspension cables and illuminated deck -->
+  <path fill="none" stroke="#55b9c5" stroke-width="2" d="M715 211Q796 186 830 106Q966 262 1102 106Q1160 190 1280 202M750 197v14m25-31v31m25-55v55m55-79v79m25-58v58m25-43v43m25-33v33m25-28v28m25-28v28m25-34v34m25-44v44m25-60v60m25-82v82m48-74v74m28-52v52m28-37v37m28-25v25m28-17v17m28-12v12"/>
+  <use xlink:href="#tower" x="830"/>
+  <use xlink:href="#tower" x="1102"/>
+  <path stroke="#080c21" stroke-width="13" d="M710 218h570"/>
+  <path fill="none" stroke="#56ffe1" stroke-width="4" d="M514 236h153l25-25h588"/>
+  <circle cx="514" cy="236" r="6" fill="#56ffe1"/>
+  <path fill="#080d20" d="M0 248h1280v72H0z"/>
+  <g fill="none" stroke-width="4">
+    <path stroke="#27305a" d="M0 248h1280M584 268h138m23 0h62m57 9h148m88-12h180M668 297h117m137 5h102m85-9h118"/>
+    <path stroke="#da517f" d="M930 256h123m-97 9h68m-87 10h43m12 0h29m-56 13h48m-41 15h20"/>
+    <path stroke="#32acb0" d="M794 256h66m-52 8h38m-26 10h39m-58 12h30m-10 13h18m224-43h81m-63 10h44m-52 12h31m-11 8h22m-33 13h19"/>
+  </g>
+
+  <g font-family="monospace">
+    <text x="74" y="163" fill="#f4f6ff" font-size="92" letter-spacing="3" font-weight="bold">Hood<tspan fill="#56ffe1">Bridge</tspan></text>
+    <text x="80" y="224" font-size="30" font-weight="bold" fill="#deddfb"><tspan fill="#56ffe1">&gt;_ </tspan>MCP bridge for HOOD</text>
+  </g>
+</svg>
