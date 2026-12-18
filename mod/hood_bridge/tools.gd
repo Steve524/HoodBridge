@@ -76,7 +76,7 @@ func _screenshot(_args: Dictionary) -> Dictionary:
 	await RenderingServer.frame_post_draw
 	var img := get_viewport().get_texture().get_image()
 	DirAccess.make_dir_recursive_absolute(SHOTS_DIR)
-	var path := SHOTS_DIR.path_join("shot_%d.png" % Time.get_unix_time_from_system())
+	var path := SHOTS_DIR.path_join("shot_%d.png" % int(Time.get_unix_time_from_system() * 1000.0))
 	var err := img.save_png(path)
 	if err != OK:
 		return {"error": "save failed (%d)" % err}
@@ -200,10 +200,20 @@ func _press_action(args: Dictionary) -> Dictionary:
 			if not str(a).begins_with("ui_"):
 				names.append(str(a))
 		return {"error": "unknown action %s. Actions: %s" % [action, ", ".join(names)]}
-	Input.action_press(action)
+	# Real input events: the game reads some actions in _unhandled_input, which
+	# Input.action_press alone never reaches. These also set the polled state.
+	_send_action(action, true)
 	await get_tree().create_timer(float(args.get("seconds", 0.2)), true, false, true).timeout
-	Input.action_release(action)
+	_send_action(action, false)
 	return {"ok": true}
+
+
+static func _send_action(action: StringName, pressed: bool) -> void:
+	var ev := InputEventAction.new()
+	ev.action = action
+	ev.pressed = pressed
+	ev.strength = 1.0 if pressed else 0.0
+	Input.parse_input_event(ev)
 
 
 func _logs(args: Dictionary) -> Dictionary:

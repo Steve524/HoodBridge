@@ -39,7 +39,10 @@ class Gabp:
         head, self.buf = self.buf.split(b"\r\n\r\n", 1)
         length = int(head.decode().split(":", 1)[1])
         while len(self.buf) < length:
-            self.buf += self.sock.recv(65536)
+            chunk = self.sock.recv(65536)
+            if not chunk:
+                return None
+            self.buf += chunk
         body, self.buf = self.buf[:length], self.buf[length:]
         return json.loads(body)
 
@@ -63,7 +66,15 @@ def connect(port, seconds=120):
     return None
 
 
+def hood_running():
+    out = subprocess.run(["tasklist", "/FI", "IMAGENAME eq HOOD.exe", "/NH"], capture_output=True, text=True).stdout
+    return "HOOD.exe" in out
+
+
 def main(argv):
+    if hood_running():
+        print("HOOD is already running. Close it first (this test closes HOOD.exe when done).")
+        return 1
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]
@@ -113,6 +124,12 @@ def main(argv):
         check("scene_tree", len(r.get("result", {}).get("nodes", [])) > 3)
         r = g.call("press_action", action="no_such_action")
         check("press_action unknown lists actions", "Actions:" in r.get("error", {}).get("message", ""), json.dumps(r)[:200])
+        phone = 'autoload("UIManager").find_window("phone").is_open'
+        before = g.call("eval", expression=phone).get("result", {}).get("value")
+        g.call("press_action", action="toggle_phone")
+        time.sleep(1)
+        after = g.call("eval", expression=phone).get("result", {}).get("value")
+        check("press_action toggle_phone flips the phone", isinstance(before, bool) and after == (not before), f"{before} -> {after}")
         r = g.call("mods")
         ids = [m["id"] for m in r.get("result", {}).get("mods", [])]
         check("mods lists hood_bridge", "hood_bridge" in ids, json.dumps(ids))

@@ -73,7 +73,9 @@ def main(argv):
     try:
         si = subprocess.STARTUPINFO()
         si.dwFlags, si.wShowWindow = subprocess.STARTF_USESHOWWINDOW, 4  # SW_SHOWNOACTIVATE
-        proc = subprocess.Popen([exe, "--resolution", f"{WIN_W}x{WIN_H}", *game_args],
+        # Game flags after "--" (user args): HOOD then defaults to windowed even with no
+        # saved choice, and still reads its flags there.
+        proc = subprocess.Popen([exe, "--resolution", f"{WIN_W}x{WIN_H}", "--", *game_args],
                                 cwd=os.path.dirname(exe), startupinfo=si)
         hwnd = wait_for(lambda: find_window(proc.pid) or proc.poll() is not None, 60)
         if hwnd and hwnd is not True and not visible:
