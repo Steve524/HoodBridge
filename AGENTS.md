@@ -4,7 +4,7 @@ MCP server for HOOD: `hood_mcp.py` (stdlib-only MCP stdio server) talks GABP to 
 
 ## Facts that bite
 
-- The game's source is the spec. Extract it with `python tools/extract_reference.py` in the HOOD mods workspace (`C:\Users\Steven\Desktop\projects\HOOD`) and read `reference/game/scripts/`. Never commit game source here.
+- The game's source is the spec. Run `python tools/extract_reference.py` to pull HOOD's scripts out of `HOOD.pck` into `reference/game/` (git-ignored), then read `reference/game/scripts/`. Never commit game source here.
 - HOOD's Mod Guard flags this mod for `network` (TCPServer), `files` (OS.get_environment) and `hidden_code` (Expression). These are declared in `mod.json`. The player's consent is keyed to a SHA-256 of all mod files, so `tools/install.py` must run after every mod edit.
 - Mod code must not name protected files (`mods.cfg`, `settings.cfg`, `override.cfg`, `scripts/modding/`...) in a mod that writes files, or Mod Guard blocks it. Keep that logic in `tools/`, outside the mod.
 - Scripts in the mod load each other via `res://mods/hood_bridge/...`. No `class_name`.
