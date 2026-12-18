@@ -1,0 +1,233 @@
+[
+  {
+    "name": "status",
+    "description": "Game version, whether a world is loaded, FPS, day, clock and money.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {}
+    },
+    "tags": [
+      "read-only",
+      "observation"
+    ]
+  },
+  {
+    "name": "wait_for_world",
+    "description": "Wait until a play session's world and local player are up.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "timeout_s": {
+          "type": "number",
+          "description": "Seconds to wait (default 120)."
+        }
+      }
+    },
+    "tags": [
+      "read-only",
+      "observation"
+    ]
+  },
+  {
+    "name": "screenshot",
+    "description": "Save a PNG of the game view. Returns its absolute path.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {}
+    },
+    "tags": [
+      "read-only",
+      "observation"
+    ]
+  },
+  {
+    "name": "player",
+    "description": "Local player: position, facing, health, hunger, money, inventory slots.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {}
+    },
+    "tags": [
+      "read-only",
+      "observation"
+    ]
+  },
+  {
+    "name": "teleport",
+    "description": "Move the local player to x, y, z (host only).",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "x": {
+          "type": "number",
+          "description": "X"
+        },
+        "y": {
+          "type": "number",
+          "description": "Y"
+        },
+        "z": {
+          "type": "number",
+          "description": "Z"
+        }
+      },
+      "required": [
+        "x",
+        "y",
+        "z"
+      ]
+    },
+    "tags": []
+  },
+  {
+    "name": "items",
+    "description": "List item ids and names. Optional substring filter.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "filter": {
+          "type": "string",
+          "description": "Substring of the id or name."
+        }
+      }
+    },
+    "tags": [
+      "read-only",
+      "observation"
+    ]
+  },
+  {
+    "name": "give_item",
+    "description": "Give the local player an item (host only).",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Item id, see items."
+        },
+        "count": {
+          "type": "number",
+          "description": "How many (default 1)."
+        }
+      },
+      "required": [
+        "id"
+      ]
+    },
+    "tags": []
+  },
+  {
+    "name": "toast",
+    "description": "Show a toast message in game.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "text": {
+          "type": "string",
+          "description": "Message."
+        },
+        "kind": {
+          "type": "number",
+          "description": "0 info, 1 good, 2 warn, 3 error."
+        }
+      },
+      "required": [
+        "text"
+      ]
+    },
+    "tags": []
+  },
+  {
+    "name": "scene_tree",
+    "description": "List nodes under a path: path, class, script.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "Node path (default /root)."
+        },
+        "depth": {
+          "type": "number",
+          "description": "Levels down (default 2)."
+        },
+        "max_nodes": {
+          "type": "number",
+          "description": "Cap on nodes listed (default 200)."
+        }
+      }
+    },
+    "tags": [
+      "read-only",
+      "observation"
+    ]
+  },
+  {
+    "name": "eval",
+    "description": "Evaluate one GDScript expression. Names: hood, tree, root, player. Methods on self: autoload(name), node(path).",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "expression": {
+          "type": "string",
+          "description": "e.g. player.global_position or autoload(\"GameState\").money"
+        }
+      },
+      "required": [
+        "expression"
+      ]
+    },
+    "tags": []
+  },
+  {
+    "name": "press_action",
+    "description": "Hold an input action for some seconds. Unknown action lists the valid ones.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string",
+          "description": "Input action name."
+        },
+        "seconds": {
+          "type": "number",
+          "description": "Hold time (default 0.2)."
+        }
+      },
+      "required": [
+        "action"
+      ]
+    },
+    "tags": []
+  },
+  {
+    "name": "logs",
+    "description": "Tail the game log and the mods log.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "lines": {
+          "type": "number",
+          "description": "Lines of godot.log (default 60)."
+        }
+      }
+    },
+    "tags": [
+      "read-only",
+      "observation"
+    ]
+  },
+  {
+    "name": "mods",
+    "description": "Every mod the loader found: id, version, enabled, loaded, error.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {}
+    },
+    "tags": [
+      "read-only",
+      "observation"
+    ]
+  }
+]

@@ -4,7 +4,7 @@ extends Node
 ## call's arguments and return a Dictionary ({"error": "..."} alone = a GABP
 ## error). Some await (frames, timers), which the server supports.
 
-const READ_ONLY: Array[String] = ["read-only", "observation"]
+const TOOLS_JSON := "res://mods/hood_bridge/tools.json"
 const SHOTS_DIR := "user://hood_bridge/shots"
 
 var hood  # the game's modding API (HoodApi)
@@ -16,30 +16,19 @@ func _init(api) -> void:
 	hood = api
 
 
+## Tool descriptors live in tools.json, shared with the standalone MCP server
+## (hood_mcp.py); each name maps to the handler `_<name>` below.
 func register(server: Node) -> void:
-	server.add_tool(_desc("status", "Game version, whether a world is loaded, FPS, day, clock and money.", {}, READ_ONLY), _status)
-	server.add_tool(_desc("wait_for_world", "Wait until a play session's world and local player are up.",
-		{"timeout_s": _num("Seconds to wait (default 120).")}, READ_ONLY), _wait_for_world)
-	server.add_tool(_desc("screenshot", "Save a PNG of the game view. Returns its absolute path.", {}, READ_ONLY), _screenshot)
-	server.add_tool(_desc("player", "Local player: position, facing, health, hunger, money, inventory slots.", {}, READ_ONLY), _player)
-	server.add_tool(_desc("teleport", "Move the local player to x, y, z (host only).",
-		{"x": _num("X"), "y": _num("Y"), "z": _num("Z")}, [], ["x", "y", "z"]), _teleport)
-	server.add_tool(_desc("items", "List item ids and names. Optional substring filter.",
-		{"filter": _str("Substring of the id or name.")}, READ_ONLY), _items)
-	server.add_tool(_desc("give_item", "Give the local player an item (host only).",
-		{"id": _str("Item id, see items."), "count": _num("How many (default 1).")}, [], ["id"]), _give_item)
-	server.add_tool(_desc("toast", "Show a toast message in game.",
-		{"text": _str("Message."), "kind": _num("0 info, 1 good, 2 warn, 3 error.")}, [], ["text"]), _toast)
-	server.add_tool(_desc("scene_tree", "List nodes under a path: path, class, script.",
-		{"path": _str("Node path (default /root)."), "depth": _num("Levels down (default 2)."),
-		"max_nodes": _num("Cap on nodes listed (default 200).")}, READ_ONLY), _scene_tree)
-	server.add_tool(_desc("eval", "Evaluate one GDScript expression. Names: hood, tree, root, player. Methods on self: autoload(name), node(path).",
-		{"expression": _str("e.g. player.global_position or autoload(\"GameState\").money")}, [], ["expression"]), _eval)
-	server.add_tool(_desc("press_action", "Hold an input action for some seconds. Unknown action lists the valid ones.",
-		{"action": _str("Input action name."), "seconds": _num("Hold time (default 0.2).")}, [], ["action"]), _press_action)
-	server.add_tool(_desc("logs", "Tail the game log and the mods log.",
-		{"lines": _num("Lines of godot.log (default 60).")}, READ_ONLY), _logs)
-	server.add_tool(_desc("mods", "Every mod the loader found: id, version, enabled, loaded, error.", {}, READ_ONLY), _mods)
+	var list: Variant = JSON.parse_string(FileAccess.get_file_as_string(TOOLS_JSON))
+	if not list is Array:
+		push_error("HoodBridge: %s is missing or not a list" % TOOLS_JSON)
+		return
+	for descriptor: Dictionary in list:
+		var handler := "_" + String(descriptor["name"])
+		if has_method(handler):
+			server.add_tool(descriptor, Callable(self, handler))
+		else:
+			push_error("HoodBridge: no handler %s for %s" % [handler, descriptor["name"]])
 
 
 # ------------------------------------------------------------------ handlers
@@ -237,21 +226,6 @@ func _mods(_args: Dictionary) -> Dictionary:
 
 
 # ------------------------------------------------------------------ helpers
-
-static func _desc(tool_name: String, description: String, props: Dictionary, tags: Array = [], required: Array = []) -> Dictionary:
-	var schema := {"type": "object", "properties": props}
-	if not required.is_empty():
-		schema["required"] = required
-	return {"name": tool_name, "description": description, "inputSchema": schema, "tags": tags}
-
-
-static func _num(description: String) -> Dictionary:
-	return {"type": "number", "description": description}
-
-
-static func _str(description: String) -> Dictionary:
-	return {"type": "string", "description": description}
-
 
 ## Any Variant as JSON-safe data.
 static func safe(v: Variant, level: int = 0) -> Variant:

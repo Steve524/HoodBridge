@@ -1,16 +1,16 @@
-"""Start HOOD for GABS in a window (hidden off screen unless --visible).
+"""Start HOOD in a window (hidden off screen unless --visible).
 
   python tools/launch.py [--visible] [--exe PATH] [game args ...]
 
-HOOD's saved fullscreen setting beats --windowed, so settings.cfg has
-fullscreen turned off for the boot only and is put back as soon as the game
-has read it (and again on exit). The GABP_* environment GABS set is passed
-through to the game. Exits with the game.
+Used by hood_mcp.py (start()) and as GABS's launch target (main(), exits with
+the game). HOOD's saved fullscreen setting beats --windowed, so settings.cfg
+has fullscreen turned off for the boot only and is put back as soon as the
+game has read it (and again on exit). The GABP_* environment is passed through.
+The game is found through Steam unless --exe or HOOD_EXE names it.
 """
-import ctypes, os, re, shutil, subprocess, sys, time, pathlib
+import ctypes, os, re, shutil, subprocess, sys, threading, time, pathlib, winreg
 from ctypes import wintypes as W
 
-DEFAULT_EXE = r"D:\SteamLibrary\steamapps\common\HOOD\HOOD.exe"
 USERDATA = pathlib.Path(os.environ["APPDATA"]) / "Godot" / "app_userdata" / "HOOD"
 SETTINGS = USERDATA / "settings.cfg"
 BACKUP = USERDATA / "settings.cfg.hoodbridge-backup"
@@ -34,6 +34,26 @@ def force_windowed():
     shutil.copy2(SETTINGS, BACKUP)
     text = SETTINGS.read_text(encoding="utf-8")
     SETTINGS.write_text(re.sub(r"(?m)^fullscreen=true$", "fullscreen=false", text), encoding="utf-8")
+
+
+def find_hood_exe():
+    """HOOD.exe from HOOD_EXE, else from any Steam library folder; None if not found."""
+    if os.environ.get("HOOD_EXE"):
+        return os.environ["HOOD_EXE"]
+    libraries = []
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Valve\Steam") as key:
+            steam = pathlib.Path(winreg.QueryValueEx(key, "SteamPath")[0])
+        libraries.append(steam)
+        vdf = (steam / "steamapps" / "libraryfolders.vdf").read_text(encoding="utf-8", errors="replace")
+        libraries += [pathlib.Path(m.replace("\\\\", "\\")) for m in re.findall(r'"path"\s+"([^"]+)"', vdf)]
+    except OSError:
+        pass
+    for lib in libraries:
+        exe = lib / "steamapps" / "common" / "HOOD" / "HOOD.exe"
+        if exe.exists():
+            return str(exe)
+    return None
 
 
 def find_window(pid):
@@ -60,35 +80,57 @@ def wait_for(check, seconds):
     return None
 
 
-def main(argv):
-    visible, exe, game_args = False, DEFAULT_EXE, []
-    it = iter(argv)
-    for a in it:
-        if a == "--visible": visible = True
-        elif a == "--exe": exe = next(it)
-        else: game_args.append(a)
+def start(exe, game_args, visible=False, env=None):
+    """Starts HOOD windowed and returns its Popen. A background thread hides the
+    window and puts the player's settings back once the game has read them."""
     log_mtime = GODOT_LOG.stat().st_mtime if GODOT_LOG.exists() else 0
     force_windowed()
-    proc = None
     try:
         si = subprocess.STARTUPINFO()
         si.dwFlags, si.wShowWindow = subprocess.STARTF_USESHOWWINDOW, 4  # SW_SHOWNOACTIVATE
         # Game flags after "--" (user args): HOOD then defaults to windowed even with no
         # saved choice, and still reads its flags there.
         proc = subprocess.Popen([exe, "--resolution", f"{WIN_W}x{WIN_H}", "--", *game_args],
-                                cwd=os.path.dirname(exe), startupinfo=si)
-        hwnd = wait_for(lambda: find_window(proc.pid) or proc.poll() is not None, 60)
-        if hwnd and hwnd is not True and not visible:
-            user32.SetWindowPos(hwnd, 0, -WIN_W - 4000, 0, 0, 0, 0x1 | 0x4 | 0x10)  # NOSIZE|NOZORDER|NOACTIVATE
-        # The game reads settings.cfg at boot; the mod loader's log line comes after.
-        wait_for(lambda: proc.poll() is not None or (GODOT_LOG.exists() and GODOT_LOG.stat().st_mtime != log_mtime
-                 and "[Mods]" in GODOT_LOG.read_text(encoding="utf-8", errors="replace")), 60)
-        time.sleep(2)
+                                cwd=os.path.dirname(exe), startupinfo=si, env=env,
+                                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except BaseException:
         restore_settings()
+        raise
+
+    def settle():
+        try:
+            hwnd = wait_for(lambda: find_window(proc.pid) or proc.poll() is not None, 60)
+            if hwnd and hwnd is not True and not visible:
+                user32.SetWindowPos(hwnd, 0, -WIN_W - 4000, 0, 0, 0, 0x1 | 0x4 | 0x10)  # NOSIZE|NOZORDER|NOACTIVATE
+            # The game reads settings.cfg at boot; the mod loader's log line comes after.
+            wait_for(lambda: proc.poll() is not None or (GODOT_LOG.exists() and GODOT_LOG.stat().st_mtime != log_mtime
+                     and "[Mods]" in GODOT_LOG.read_text(encoding="utf-8", errors="replace")), 60)
+            time.sleep(2)
+        finally:
+            restore_settings()
+
+    proc.settled = threading.Thread(target=settle, daemon=True)
+    proc.settled.start()
+    return proc
+
+
+def main(argv):
+    visible, exe, game_args = False, None, []
+    it = iter(argv)
+    for a in it:
+        if a == "--visible": visible = True
+        elif a == "--exe": exe = next(it)
+        else: game_args.append(a)
+    exe = exe or find_hood_exe()
+    if not exe:
+        sys.exit("HOOD.exe not found. Pass --exe or set HOOD_EXE.")
+    proc = start(exe, game_args, visible)
+    try:
         return proc.wait()
     finally:
-        if proc and proc.poll() is None:
+        if proc.poll() is None:
             proc.kill()
+        proc.settled.join(5)
         restore_settings()
 
 

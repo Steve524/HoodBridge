@@ -1,53 +1,47 @@
-"""End-to-end check of the bridge without GABS: start HOOD (hidden, solo, no save)
-with a port and token, speak GABP to it, call every tool, close the game.
+"""End-to-end check: run hood_mcp.py as an MCP client would, start HOOD (hidden,
+solo, no save), call every tool, stop the game.
 
   python tools/smoke.py [--visible]
 
-Run tools/install.py first. Exits non-zero on any failure.
+Run tools/install.py first. Takes 1 to 2 minutes. Exits non-zero on any failure.
 """
-import json, os, secrets, socket, subprocess, sys, time, pathlib
+import json, socket, subprocess, sys, time, pathlib
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 failures = []
 
 
-class Gabp:
-    def __init__(self, port):
-        self.sock = socket.create_connection(("127.0.0.1", port), timeout=5)
-        self.sock.settimeout(180)
-        self.buf = b""
+class Mcp:
+    def __init__(self):
+        self.p = subprocess.Popen([sys.executable, str(ROOT / "hood_mcp.py")], stdin=subprocess.PIPE,
+                                  stdout=subprocess.PIPE, text=True, encoding="utf-8")
         self.n = 0
 
-    def request(self, method, params=None):
+    def rpc(self, method, params=None):
         self.n += 1
-        msg = {"v": "gabp/1", "id": str(self.n), "type": "request", "method": method, "params": params or {}}
-        body = json.dumps(msg).encode()
-        self.sock.sendall(b"Content-Length: %d\r\n\r\n" % len(body) + body)
+        self.p.stdin.write(json.dumps({"jsonrpc": "2.0", "id": self.n, "method": method, "params": params or {}}) + "\n")
+        self.p.stdin.flush()
         while True:
-            reply = self._read()
-            if reply is None:
-                return None
-            if reply.get("type") == "response" and reply.get("id") == str(self.n):
-                return reply
-
-    def _read(self):
-        while b"\r\n\r\n" not in self.buf:
-            chunk = self.sock.recv(65536)
-            if not chunk:
-                return None
-            self.buf += chunk
-        head, self.buf = self.buf.split(b"\r\n\r\n", 1)
-        length = int(head.decode().split(":", 1)[1])
-        while len(self.buf) < length:
-            chunk = self.sock.recv(65536)
-            if not chunk:
-                return None
-            self.buf += chunk
-        body, self.buf = self.buf[:length], self.buf[length:]
-        return json.loads(body)
+            line = self.p.stdout.readline()
+            if not line:
+                raise RuntimeError("hood_mcp.py exited")
+            msg = json.loads(line)
+            if msg.get("id") == self.n:
+                return msg
 
     def call(self, name, **args):
-        return self.request("tools/call", {"name": name, "parameters": args})
+        """Returns (data, is_error, content). data is the first text block, parsed if JSON."""
+        r = self.rpc("tools/call", {"name": name, "arguments": args})["result"]
+        text = r["content"][0]["text"]
+        try:
+            data = json.loads(text)
+        except ValueError:
+            data = text
+        return data, r.get("isError", False), r["content"]
+
+    def close(self):
+        self.p.stdin.close()
+        self.p.wait(60)
 
 
 def check(label, ok, detail=""):
@@ -56,94 +50,99 @@ def check(label, ok, detail=""):
         failures.append(label)
 
 
-def connect(port, seconds=120):
-    end = time.time() + seconds
-    while time.time() < end:
-        try:
-            return Gabp(port)
-        except OSError:
-            time.sleep(0.5)
-    return None
-
-
 def hood_running():
     out = subprocess.run(["tasklist", "/FI", "IMAGENAME eq HOOD.exe", "/NH"], capture_output=True, text=True, check=True).stdout
     return "hood.exe" in out.casefold()
 
 
+def wrong_token_refused(port):
+    with socket.create_connection(("127.0.0.1", port), timeout=10) as s:
+        body = json.dumps({"v": "gabp/1", "id": "1", "type": "request", "method": "session/hello", "params": {"token": "wrong"}}).encode()
+        s.sendall(b"Content-Length: %d\r\n\r\n" % len(body) + body)
+        data = b""
+        while b"unauthorized" not in data:
+            chunk = s.recv(4096)
+            if not chunk:
+                break
+            data += chunk
+        return b"unauthorized" in data
+
+
 def main(argv):
     if hood_running():
-        print("HOOD is already running. Close it first (this test closes HOOD.exe when done).")
+        print("HOOD is already running. Close it first.")
         return 1
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        port = s.getsockname()[1]
-    token = secrets.token_hex(16)
-    env = dict(os.environ, GABP_SERVER_PORT=str(port), GABP_TOKEN=token, GABS_GAME_ID="hood")
-    cmd = [sys.executable, str(ROOT / "tools" / "launch.py"), *argv, "--no-workshop", "--no-intro", "--solo", "--no-save"]
-    launcher = subprocess.Popen(cmd, env=env)
+    m = Mcp()
     try:
-        bad = connect(port)
-        check("bridge listens", bad is not None, f"port {port}")
-        if bad is None:
+        r = m.rpc("initialize", {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "smoke", "version": "0"}})
+        check("initialize", r["result"]["serverInfo"]["name"] == "hoodbridge", json.dumps(r["result"]["protocolVersion"]))
+        r = m.rpc("server/discover")
+        check("server/discover -> method not found (legacy fallback)", r.get("error", {}).get("code") == -32601)
+        names = [t["name"] for t in m.rpc("tools/list")["result"]["tools"]]
+        check("tools/list", len(names) == 16 and "start_game" in names and "screenshot" in names, ", ".join(names))
+        data, err, _ = m.call("status")
+        check("game tool before start -> error", err and "start_game" in data, data)
+        data, err, _ = m.call("start_game", visible="--visible" in argv)
+        check("start_game", not err and data.get("connected") is True, json.dumps(data))
+        if err:
             return 1
-        r = bad.request("session/hello", {"token": "wrong"})
-        check("wrong token refused", r is not None and "error" in r, json.dumps(r))
-        g = connect(port, 10)
-        r = g.request("session/hello", {"token": token, "clientInfo": {"name": "smoke"}})
-        check("hello", r and r.get("result", {}).get("app", {}).get("name") == "HoodBridge", json.dumps(r))
-        r = g.request("tools/list")
-        names = [t["name"] for t in r["result"]["tools"]]
-        check("tools/list", len(names) >= 10, ", ".join(names))
-        r = g.call("wait_for_world", timeout_s=180)
-        check("wait_for_world", r.get("result", {}).get("ready") is True, json.dumps(r))
-        r = g.call("status")
-        check("status in_world", r.get("result", {}).get("in_world") is True, json.dumps(r))
-        r = g.call("player")
-        res = r.get("result", {})
-        check("player", isinstance(res.get("position"), list), json.dumps(r))
-        pos = res.get("position", [0, 0, 0])
-        r = g.call("teleport", x=pos[0] + 3, y=pos[1], z=pos[2])
-        moved = r.get("result", {}).get("position", [0])[0]
-        check("teleport", abs(moved - (pos[0] + 3)) < 0.5, json.dumps(r))
-        r = g.call("items", filter="water")
-        items = r.get("result", {}).get("items", [])
+        port = data["port"]
+        data, err, _ = m.call("wait_for_world", timeout_s=180)
+        check("wait_for_world", data.get("ready") is True, json.dumps(data))
+        data, err, _ = m.call("status")
+        check("status in_world", data.get("in_world") is True, json.dumps(data))
+        data, err, _ = m.call("player")
+        check("player", isinstance(data.get("position"), list), json.dumps(data))
+        pos = data.get("position", [0, 0, 0])
+        data, err, _ = m.call("teleport", x=pos[0] + 3, y=pos[1], z=pos[2])
+        check("teleport", not err and abs(data["position"][0] - (pos[0] + 3)) < 0.5, json.dumps(data))
+        data, err, _ = m.call("items", filter="water")
+        items = data.get("items", []) if not err else []
         check("items filter", len(items) > 0, json.dumps(items[:3]))
         if items:
-            r = g.call("give_item", id=items[0]["id"], count=1)
-            check("give_item", r.get("result", {}).get("given") == 1, json.dumps(r))
-        r = g.call("give_item", id="no_such_item")
-        check("give_item unknown -> error", "error" in r, json.dumps(r))
-        r = g.call("toast", text="HoodBridge smoke test", kind=1)
-        check("toast", r.get("result", {}).get("ok") is True)
-        r = g.call("eval", expression="autoload(\"GameState\").day + 0")
-        check("eval", isinstance(r.get("result", {}).get("value"), (int, float)), json.dumps(r))
-        r = g.call("eval", expression="nope(")
-        check("eval parse error -> error", "error" in r, json.dumps(r))
-        r = g.call("scene_tree", path="/root", depth=1)
-        check("scene_tree", len(r.get("result", {}).get("nodes", [])) > 3)
-        r = g.call("press_action", action="no_such_action")
-        check("press_action unknown lists actions", "Actions:" in r.get("error", {}).get("message", ""), json.dumps(r)[:200])
+            data, err, _ = m.call("give_item", id=items[0]["id"], count=1)
+            check("give_item", not err and data.get("given") == 1, json.dumps(data))
+        data, err, _ = m.call("give_item", id="no_such_item")
+        check("give_item unknown -> error", err and "unknown item" in data, data)
+        data, err, _ = m.call("toast", text="HoodBridge smoke test", kind=1)
+        check("toast", not err and data.get("ok") is True)
+        data, err, _ = m.call("eval", expression='autoload("GameState").day + 0')
+        check("eval", not err and isinstance(data.get("value"), (int, float)), json.dumps(data))
+        data, err, _ = m.call("eval", expression="nope(")
+        check("eval parse error -> error", err, data)
+        data, err, _ = m.call("scene_tree", path="/root", depth=1)
+        check("scene_tree", not err and len(data.get("nodes", [])) > 3)
+        data, err, _ = m.call("press_action", action="no_such_action")
+        check("press_action unknown lists actions", err and "Actions:" in data, data[:120] if isinstance(data, str) else data)
         phone = 'autoload("UIManager").find_window("phone").is_open'
-        before = g.call("eval", expression=phone).get("result", {}).get("value")
-        g.call("press_action", action="toggle_phone")
+        before = m.call("eval", expression=phone)[0].get("value")
+        m.call("press_action", action="toggle_phone")
         time.sleep(1)
-        after = g.call("eval", expression=phone).get("result", {}).get("value")
+        after = m.call("eval", expression=phone)[0].get("value")
         check("press_action toggle_phone flips the phone", isinstance(before, bool) and after == (not before), f"{before} -> {after}")
-        r = g.call("mods")
-        ids = [m["id"] for m in r.get("result", {}).get("mods", [])]
+        data, err, _ = m.call("mods")
+        ids = [x["id"] for x in data.get("mods", [])] if not err else []
         check("mods lists hood_bridge", "hood_bridge" in ids, json.dumps(ids))
-        r = g.call("logs", lines=5)
-        check("logs", "HoodBridge" in json.dumps(r) or "hood_bridge" in json.dumps(r))
+        data, err, _ = m.call("logs", lines=5)
+        check("logs", not err and "hood_bridge" in json.dumps(data))
         time.sleep(0.5)
-        r = g.call("screenshot")
-        path = r.get("result", {}).get("path", "")
-        check("screenshot", path and pathlib.Path(path).exists(), path)
-        r = g.request("no/such_method")
-        check("unknown method -> error", "error" in r)
+        data, err, content = m.call("screenshot")
+        images = [c for c in content if c.get("type") == "image"]
+        check("screenshot returns path and image", not err and pathlib.Path(data.get("path", "")).exists()
+              and len(images) == 1 and images[0]["mimeType"] == "image/png", data.get("path") if not err else data)
+        data, err, _ = m.call("game_status")
+        check("game_status", data.get("running") is True and data.get("connected") is True, json.dumps(data))
+        check("wrong token refused", wrong_token_refused(port))
+        data, err, _ = m.call("stop_game")
+        check("stop_game", not err and data.get("stopped") is True, json.dumps(data))
+        time.sleep(2)
+        check("HOOD closed", not hood_running())
+        data, err, _ = m.call("game_status")
+        check("game_status after stop", data.get("running") is False, json.dumps(data))
     finally:
-        subprocess.run(["taskkill", "/IM", "HOOD.exe", "/F"], capture_output=True)
-        launcher.wait(30)
+        m.close()
+        if hood_running():
+            subprocess.run(["taskkill", "/IM", "HOOD.exe", "/F"], capture_output=True)
     print(f"\n{len(failures)} failure(s)" if failures else "\nall passed")
     return 1 if failures else 0
 

@@ -1,15 +1,19 @@
 """Install HoodBridge on this PC.
 
-  python tools/install.py [--exe PATH]
+  python tools/install.py [--gabs] [--exe PATH]
 
 1. Copies mod/hood_bridge into HOOD's mods folder (%APPDATA%/Godot/app_userdata/HOOD/mods).
 2. Turns it on and records the player's consent for its current files in mods.cfg
    (the game asks once for mods that use the network; this answers for you).
-3. Writes gabs/config.json: a GABS config dir with the "hood" game, for a
-   project-scoped `gabs server --configDir <repo>/gabs`.
+3. Prints the MCP config for hood_mcp.py.
+4. With --gabs: also writes gabs/config.json, a GABS config dir with the "hood"
+   game, for `gabs server --configDir <repo>/gabs`.
 Re-run after every change to the mod: any file change needs consent again.
 """
 import hashlib, json, os, shutil, sys, pathlib
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import launch  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 MOD_SRC = ROOT / "mod" / "hood_bridge"
@@ -17,7 +21,6 @@ USERDATA = pathlib.Path(os.environ["APPDATA"]) / "Godot" / "app_userdata" / "HOO
 MOD_DEST = USERDATA / "mods" / "hood_bridge"
 MODS_CFG = USERDATA / "mods.cfg"
 GABS_DIR = ROOT / "gabs"
-DEFAULT_EXE = r"D:\SteamLibrary\steamapps\common\HOOD\HOOD.exe"
 GAME_ARGS = ["--no-workshop", "--no-intro"]
 
 
@@ -86,7 +89,9 @@ def gabs_config(exe):
 
 
 def main(argv):
-    exe = argv[argv.index("--exe") + 1] if "--exe" in argv else DEFAULT_EXE
+    exe = argv[argv.index("--exe") + 1] if "--exe" in argv else launch.find_hood_exe()
+    if not USERDATA.exists():
+        sys.exit(f"{USERDATA} not found. Start HOOD once, then run this again.")
     if MOD_DEST.exists():
         shutil.rmtree(MOD_DEST)
     shutil.copytree(MOD_SRC, MOD_DEST)
@@ -94,9 +99,17 @@ def main(argv):
     cfg_set(MODS_CFG, "mods", "hood_bridge", "true")
     cfg_set(MODS_CFG, "consent", "hood_bridge", f'"{mod_sha(MOD_DEST)}"')
     print(f"enabled and approved in {MODS_CFG}")
-    GABS_DIR.mkdir(exist_ok=True)
-    (GABS_DIR / "config.json").write_text(json.dumps(gabs_config(exe), indent=2) + "\n", encoding="utf-8")
-    print(f"wrote {GABS_DIR / 'config.json'}")
+    print(f"HOOD.exe: {exe or 'NOT FOUND (set HOOD_EXE to its path)'}")
+    server = {"command": sys.executable, "args": [str(ROOT / "hood_mcp.py")]}
+    print("\nMCP server config (Claude Code .mcp.json / Cursor .cursor/mcp.json):")
+    print(json.dumps({"mcpServers": {"hood": server}}, indent=2))
+    print(f"\nOr: claude mcp add hood -- \"{sys.executable}\" \"{ROOT / 'hood_mcp.py'}\"")
+    if "--gabs" in argv:
+        if not exe:
+            sys.exit("--gabs needs HOOD.exe: pass --exe or set HOOD_EXE.")
+        GABS_DIR.mkdir(exist_ok=True)
+        (GABS_DIR / "config.json").write_text(json.dumps(gabs_config(exe), indent=2) + "\n", encoding="utf-8")
+        print(f"\nwrote {GABS_DIR / 'config.json'}")
 
 
 if __name__ == "__main__":
