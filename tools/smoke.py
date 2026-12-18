@@ -67,8 +67,8 @@ def connect(port, seconds=120):
 
 
 def hood_running():
-    out = subprocess.run(["tasklist", "/FI", "IMAGENAME eq HOOD.exe", "/NH"], capture_output=True, text=True).stdout
-    return "HOOD.exe" in out
+    out = subprocess.run(["tasklist", "/FI", "IMAGENAME eq HOOD.exe", "/NH"], capture_output=True, text=True, check=True).stdout
+    return "hood.exe" in out.casefold()
 
 
 def main(argv):
