@@ -478,9 +478,17 @@ func _click(args: Dictionary) -> Dictionary:
 	move.global_position = at
 	vp.push_input(move, true)
 	await get_tree().process_frame
+	if not is_instance_valid(target):
+		return {"error": "the Control went away"}
+	# Read paths now: a click can free the button (rows that rebuild).
 	var hit := vp.gui_get_hovered_control()
+	var out := {"target": str(target.get_path()), "hit": str(hit.get_path()) if hit != null else ""}
+	if hit != target and (hit == null or not target.is_ancestor_of(hit)) and (hit == null or not hit.is_ancestor_of(target)):
+		out["warning"] = "the pointer landed on another Control (covered, or mouse_filter)"
 	if not args.get("hover", false):
 		for down in [true, false]:
+			if not is_instance_valid(vp):
+				break
 			var ev := InputEventMouseButton.new()
 			ev.button_index = MOUSE_BUTTON_LEFT
 			ev.button_mask = MOUSE_BUTTON_MASK_LEFT if down else 0
@@ -489,9 +497,6 @@ func _click(args: Dictionary) -> Dictionary:
 			ev.global_position = at
 			vp.push_input(ev, true)
 			await get_tree().process_frame
-	var out := {"target": str(target.get_path()), "hit": str(hit.get_path()) if hit != null else ""}
-	if hit != target and (hit == null or not target.is_ancestor_of(hit)) and (hit == null or not hit.is_ancestor_of(target)):
-		out["warning"] = "the pointer landed on another Control (covered, or mouse_filter)"
 	return out
 
 

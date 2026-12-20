@@ -180,6 +180,7 @@ class Game:
             return {**self.status(), "note": "already running"}
         if coop and menu:
             raise RuntimeError("coop starts in a world: drop menu.")
+        self.client.stop()  # a client left over from a host that died
         self.options = {"visible": visible, "menu": menu, "workshop": workshop, "mods": list(mods), "coop": coop}
         exe = launch.find_hood_exe()
         if not exe:
@@ -221,6 +222,8 @@ class Game:
         return {"stopped": self.host.stop() or client}
 
     def call(self, name, args, instance=1):
+        if instance not in (1, 2):
+            raise RuntimeError("instance is 1 (host) or 2 (co-op client).")
         if instance == 2 and self.client.proc is None:
             raise RuntimeError("No co-op client. Start with start_game {coop: true}.")
         # Tools that wait in game (wait_for_world's timeout_s, default 120; press_action's
