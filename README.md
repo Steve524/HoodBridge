@@ -61,7 +61,9 @@ args = ['C:\path\to\HoodBridge\hood_mcp.py']
    - `mods`: absolute paths of your mod folders. Each is copied in, enabled and approved first.
    - `visible: true` shows the window. `menu: true` stays on the title screen. `workshop: true` keeps Steam Workshop on (to publish).
 2. Any game tool. After you edit your mod, `restart_game` reinstalls it and starts again with the same options.
-3. `stop_game` when done. The game also closes when your client disconnects.
+3. `stop_game` when done.
+
+For agents: [`skills/hood-mods/SKILL.md`](skills/hood-mods/SKILL.md) is a playbook for testing and publishing mods with these tools. Copy it into your harness's skills folder, or point your mod project's `AGENTS.md` at it. The game also closes when your client disconnects.
 
 The default solo session never saves. With `menu: true` the game runs normally, so anything you load or start from the menu can read and write your real saves. HOOD's saved fullscreen setting overrides the windowed flag, so the launcher turns `fullscreen` off in `settings.cfg` while the game boots and restores it right after.
 

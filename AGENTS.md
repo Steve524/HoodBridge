@@ -9,6 +9,7 @@ MCP server for HOOD: `hood_mcp.py` (stdlib-only MCP stdio server) talks GABP to 
 - Mod code must not name protected files (`mods.cfg`, `settings.cfg`, `override.cfg`, `scripts/modding/`...) in a mod that writes files, or Mod Guard blocks it. Keep that logic in `tools/`, outside the mod.
 - Scripts in the mod load each other via `res://mods/hood_bridge/...`. No `class_name`.
 - Tools are declared once in `mod/hood_bridge/tools.json` (read by both the mod and `hood_mcp.py`). Add a tool: a descriptor there plus a `_<name>` handler in `tools.gd`.
+- `skills/hood-mods/SKILL.md` teaches agents in mod projects how to use these tools. When a tool's behavior or workflow changes, update it in the same PR.
 - `hood_mcp.py` answers the legacy `initialize` handshake and returns method-not-found for `server/discover`, which per the 2026-07-28 spec makes modern clients fall back. Never print to stdout outside MCP messages; log to stderr.
 - The mod keeps one client and the newest connection wins: a hello can stall while the game loads the world, so clients reconnect.
 - GABS sends tool args as `params.parameters`. The GABP docs say `arguments`. The server accepts both.
