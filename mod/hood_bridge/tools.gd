@@ -6,6 +6,26 @@ extends Node
 
 const TOOLS_JSON := "res://mods/hood_bridge/tools.json"
 const SHOTS_DIR := "user://hood_bridge/shots"
+const GODOT_LOG := "user://logs/godot.log"
+## run_script wraps the agent's code in this. Helpers and names in scope.
+const SCRIPT_HEAD := """extends RefCounted
+var hood
+var tree: SceneTree
+var root: Window
+var player
+var output: Array = []
+func autoload(n: String) -> Node:
+	return hood.autoload(n)
+func node(p: String) -> Node:
+	return root.get_node_or_null(NodePath(p))
+func wait(s: float) -> void:
+	await tree.create_timer(s, true, false, true).timeout
+func frames(n: int = 1) -> void:
+	for i in n:
+		await tree.process_frame
+func echo(v: Variant) -> void:
+	output.append(v)
+"""
 
 var hood  # the game's modding API (HoodApi)
 
@@ -61,15 +81,27 @@ func _wait_for_world(args: Dictionary) -> Dictionary:
 	return {"error": "no world after %s s" % args.get("timeout_s", 120)}
 
 
-func _screenshot(_args: Dictionary) -> Dictionary:
+func _screenshot(args: Dictionary) -> Dictionary:
+	var vp: Viewport = get_viewport()
+	if str(args.get("node", "")) != "":
+		vp = get_node_or_null(NodePath(str(args["node"]))) as Viewport
+		if vp == null:
+			return {"error": "no Viewport at %s" % args["node"]}
 	await RenderingServer.frame_post_draw
-	var img := get_viewport().get_texture().get_image()
+	var img := vp.get_texture().get_image()
 	DirAccess.make_dir_recursive_absolute(SHOTS_DIR)
-	var path := SHOTS_DIR.path_join("shot_%d.png" % int(Time.get_unix_time_from_system() * 1000.0))
-	var err := img.save_png(path)
+	var base := SHOTS_DIR.path_join("shot_%d" % int(Time.get_unix_time_from_system() * 1000.0))
+	var err := img.save_png(base + ".png")
 	if err != OK:
 		return {"error": "save failed (%d)" % err}
-	return {"path": ProjectSettings.globalize_path(path), "width": img.get_width(), "height": img.get_height()}
+	var out := {"path": ProjectSettings.globalize_path(base + ".png"), "width": img.get_width(), "height": img.get_height()}
+	if args.get("image", true):
+		# A small JPEG for the agent to look at: a full PNG costs ~300 KB of tokens.
+		var w := mini(int(args.get("max_width", 800)), img.get_width())
+		img.resize(w, maxi(1, roundi(float(img.get_height()) * w / img.get_width())), Image.INTERPOLATE_BILINEAR)
+		if img.save_jpg(base + ".jpg", 0.8) == OK:
+			out["preview"] = ProjectSettings.globalize_path(base + ".jpg")
+	return out
 
 
 func _player(_args: Dictionary) -> Dictionary:
@@ -107,6 +139,10 @@ func _teleport(args: Dictionary) -> Dictionary:
 		return {"error": "host only"}
 	var to := Vector3(float(args.get("x", 0)), float(args.get("y", 0)), float(args.get("z", 0)))
 	p.call("apply_owned_teleport", to)
+	# Report where the player ends up, not where we asked: they may fall, or
+	# the void guard may send them back to spawn.
+	for i in 3:
+		await get_tree().physics_frame
 	return {"position": safe(p.global_position)}
 
 
@@ -143,21 +179,33 @@ func _scene_tree(args: Dictionary) -> Dictionary:
 	var root := get_node_or_null(NodePath(str(args.get("path", "/root"))))
 	if root == null:
 		return {"error": "no node at %s" % args.get("path", "/root")}
-	var cap := int(args.get("max_nodes", 200))
-	var out: Array = []
-	_walk(root, 0, int(args.get("depth", 2)), cap, out)
-	return {"nodes": out, "truncated": out.size() >= cap}
+	var find := str(args.get("find", "")).to_lower()
+	var cap := int(args.get("max_nodes", 150))
+	var out := PackedStringArray()
+	var truncated := _walk(root, 0, int(args.get("depth", 12 if find != "" else 2)), cap, find, out)
+	return {"root": str(root.get_path()), "tree": "\n".join(out), "truncated": truncated}
 
 
-func _walk(n: Node, level: int, depth: int, cap: int, out: Array) -> void:
+## One line per node, indented by level (or, with find, full paths of matches).
+## Returns true when the cap cut the walk short.
+func _walk(n: Node, level: int, depth: int, cap: int, find: String, out: PackedStringArray) -> bool:
 	if out.size() >= cap:
-		return
+		return true
 	var script: Script = n.get_script()
-	out.append({"path": str(n.get_path()), "class": n.get_class(),
-		"script": script.resource_path if script != null else "", "children": n.get_child_count()})
+	var script_path := script.resource_path if script != null else ""
+	var line := "%s %s" % [n.name, n.get_class()]
+	if script_path != "":
+		line += " " + script_path.trim_prefix("res://")
+	if find == "":
+		var hidden := n.get_child_count() if level >= depth else 0
+		out.append("  ".repeat(level) + line + (" [+%d]" % hidden if hidden > 0 else ""))
+	elif find in String(n.name).to_lower() or find in n.get_class().to_lower() or find in script_path.to_lower():
+		out.append(str(n.get_path()) + " " + n.get_class() + (" " + script_path.trim_prefix("res://") if script_path != "" else ""))
 	if level < depth:
 		for c in n.get_children():
-			_walk(c, level + 1, depth, cap, out)
+			if _walk(c, level + 1, depth, cap, find, out):
+				return true
+	return false
 
 
 func _eval(args: Dictionary) -> Dictionary:
@@ -165,10 +213,86 @@ func _eval(args: Dictionary) -> Dictionary:
 	var names := PackedStringArray(["hood", "tree", "root", "player"])
 	if e.parse(str(args.get("expression", "")), names) != OK:
 		return {"error": "parse: " + e.get_error_text()}
+	var mark := _log_size()
 	var value: Variant = e.execute([hood, get_tree(), get_tree().root, hood.player()], self)
 	if e.has_execute_failed():
-		return {"error": "execute: " + e.get_error_text()}
+		return {"error": _with_log_errors("execute: " + e.get_error_text(), mark)}
 	return {"value": safe(value)}
+
+
+func _run_script(args: Dictionary) -> Dictionary:
+	var code := _tabs(str(args.get("code", "")).replace("\r\n", "\n"))
+	var src := SCRIPT_HEAD
+	if code.begins_with("func ") or code.contains("\nfunc "):
+		src += code  # whole members; must define func run()
+	else:
+		src += "func run():\n\t" + code.replace("\n", "\n\t") + "\n\treturn null\n"
+	var mark := _log_size()
+	var script := GDScript.new()
+	script.source_code = src
+	if script.reload() != OK:
+		return {"error": _with_log_errors("script did not compile", mark)}
+	var obj: Object = script.new()
+	if not obj.has_method("run"):
+		return {"error": "no func run()"}
+	obj.set("hood", hood)
+	obj.set("tree", get_tree())
+	obj.set("root", get_tree().root)
+	obj.set("player", hood.player())
+	var value: Variant = await obj.call("run")
+	var out := {"value": safe(value)}
+	if not (obj.get("output") as Array).is_empty():
+		out["output"] = safe(obj.get("output"))
+	var errors := _log_errors(mark)
+	if errors != "":
+		out["errors"] = errors
+	return out
+
+
+## Space indentation as tabs: SCRIPT_HEAD indents with tabs and GDScript
+## refuses a file that mixes the two. The smallest space indent is one level.
+static func _tabs(code: String) -> String:
+	var lines := code.split("\n")
+	var unit := 0
+	for line in lines:
+		var n := line.length() - line.lstrip(" ").length()
+		if n > 0 and line.strip_edges() != "" and (unit == 0 or n < unit):
+			unit = n
+	if unit == 0:
+		return code
+	for i in lines.size():
+		var n := lines[i].length() - lines[i].lstrip(" ").length()
+		lines[i] = "\t".repeat(n / unit) + lines[i].substr(n)
+	return "\n".join(lines)
+
+
+## godot.log's size now, to read what gets logged after.
+func _log_size() -> int:
+	var f := FileAccess.open(GODOT_LOG, FileAccess.READ)
+	return f.get_length() if f != null else 0
+
+
+## Error lines (and their "at:" lines) logged since [param mark]. Godot flushes
+## the log on errors, so a failed call's reason is already there.
+func _log_errors(mark: int) -> String:
+	var f := FileAccess.open(GODOT_LOG, FileAccess.READ)
+	if f == null or f.get_length() <= mark:
+		return ""
+	f.seek(mark)
+	var keep := PackedStringArray()
+	var take_next := false
+	for line: String in f.get_buffer(f.get_length() - mark).get_string_from_utf8().split("\n"):
+		var is_err := line.begins_with("ERROR") or line.begins_with("SCRIPT ERROR") or line.begins_with("USER ERROR") \
+				or line.begins_with("USER SCRIPT ERROR") or line.contains("Parse Error")
+		if is_err or (take_next and line.strip_edges().begins_with("at:")):
+			keep.append(line.strip_edges())
+		take_next = is_err
+	return "\n".join(keep.slice(maxi(0, keep.size() - 20)))
+
+
+func _with_log_errors(msg: String, mark: int) -> String:
+	var errors := _log_errors(mark)
+	return msg + ("\n" + errors if errors != "" else "")
 
 
 ## For eval: a game autoload by name.
@@ -206,12 +330,23 @@ static func _send_action(action: StringName, pressed: bool) -> void:
 
 
 func _logs(args: Dictionary) -> Dictionary:
-	var lines := FileAccess.get_file_as_string("user://logs/godot.log").split("\n")
-	var n := int(args.get("lines", 60))
-	return {
-		"godot_log": "\n".join(lines.slice(maxi(0, lines.size() - n))),
-		"mods_log": FileAccess.get_file_as_string("user://mods_log.txt"),
-	}
+	var n := int(args.get("lines", 40))
+	var f := str(args.get("filter", "")).to_lower()
+	var source := str(args.get("source", "both"))
+	var out := {}
+	if source != "mods":
+		out["godot_log"] = _tail(GODOT_LOG, n, f)
+	if source != "game":
+		out["mods_log"] = _tail("user://mods_log.txt", n, f)
+	return out
+
+
+static func _tail(path: String, n: int, f: String) -> String:
+	var keep := PackedStringArray()
+	for line: String in FileAccess.get_file_as_string(path).split("\n"):
+		if line.strip_edges() != "" and (f == "" or f in line.to_lower()):
+			keep.append(line)
+	return "\n".join(keep.slice(maxi(0, keep.size() - n)))
 
 
 func _mods(_args: Dictionary) -> Dictionary:

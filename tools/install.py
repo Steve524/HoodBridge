@@ -54,6 +54,24 @@ def cfg_set(path, section, key, value):
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
+def install_mod(src):
+    """Copies a mod folder into HOOD's mods folder, enables it and records consent
+    for its files. Returns the mod id (mod.json "id", else the folder name)."""
+    src = pathlib.Path(src).resolve()
+    manifest = src / "mod.json"
+    if not manifest.is_file():
+        raise FileNotFoundError(f"no mod.json in {src}")
+    mod_id = json.loads(manifest.read_text(encoding="utf-8")).get("id") or src.name
+    dest = USERDATA / "mods" / mod_id
+    if dest.resolve() != src:  # a mod developed in place is already there
+        if dest.exists():
+            shutil.rmtree(dest)
+        shutil.copytree(src, dest)
+    cfg_set(MODS_CFG, "mods", mod_id, "true")
+    cfg_set(MODS_CFG, "consent", mod_id, f'"{mod_sha(dest)}"')
+    return mod_id
+
+
 def gabs_config(exe):
     launch = [str(ROOT / "tools" / "launch.py"), "--exe", exe]
     def profile(desc, extra):
@@ -92,12 +110,8 @@ def main(argv):
     exe = argv[argv.index("--exe") + 1] if "--exe" in argv else launch.find_hood_exe()
     if not USERDATA.exists():
         sys.exit(f"{USERDATA} not found. Start HOOD once, then run this again.")
-    if MOD_DEST.exists():
-        shutil.rmtree(MOD_DEST)
-    shutil.copytree(MOD_SRC, MOD_DEST)
+    install_mod(MOD_SRC)
     print(f"copied mod -> {MOD_DEST}")
-    cfg_set(MODS_CFG, "mods", "hood_bridge", "true")
-    cfg_set(MODS_CFG, "consent", "hood_bridge", f'"{mod_sha(MOD_DEST)}"')
     print(f"enabled and approved in {MODS_CFG}")
     print(f"HOOD.exe: {exe or 'NOT FOUND (set HOOD_EXE to its path)'}")
     server = {"command": sys.executable, "args": [str(ROOT / "hood_mcp.py")]}

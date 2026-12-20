@@ -12,19 +12,25 @@ import base64, json, os, secrets, socket, subprocess, sys, time, pathlib
 
 ROOT = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT / "tools"))
-import launch  # noqa: E402
+import launch, install  # noqa: E402
 
-SERVER_INFO = {"name": "hoodbridge", "version": "0.2.0"}
+SERVER_INFO = {"name": "hoodbridge", "version": "0.3.0"}
 PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]
 BRIDGE_TOOLS = json.loads((ROOT / "mod" / "hood_bridge" / "tools.json").read_text(encoding="utf-8"))
 START_TIMEOUT = 180
 GAME_FLAGS = ["--no-workshop", "--no-intro"]
 
+START_SCHEMA = {"type": "object", "properties": {
+    "visible": {"type": "boolean", "description": "Show the game window (default false)."},
+    "menu": {"type": "boolean", "description": "Stay on the title screen instead of starting a solo world (default false)."},
+    "workshop": {"type": "boolean", "description": "Keep Steam Workshop on, e.g. to publish (default false)."},
+    "mods": {"type": "array", "items": {"type": "string"},
+             "description": "Absolute paths of mod folders (with mod.json) to install, enable and approve before launch."}}}
 GAME_TOOLS = [
-    {"name": "start_game", "description": "Start HOOD and connect to it. Default: hidden window, straight into a solo world that never saves. Takes about a minute.",
-     "inputSchema": {"type": "object", "properties": {
-         "visible": {"type": "boolean", "description": "Show the game window (default false)."},
-         "menu": {"type": "boolean", "description": "Stay on the title screen instead of starting a solo world (default false)."}}}},
+    {"name": "start_game", "description": "Start HOOD and connect. Default: hidden window, solo world that never saves; returns once the world is up (about 30 s).",
+     "inputSchema": START_SCHEMA},
+    {"name": "restart_game", "description": "Stop HOOD, reinstall the mods given to start_game, start again with the same options. The edit-test loop in one call.",
+     "inputSchema": {"type": "object", "properties": {}}},
     {"name": "stop_game", "description": "Close the HOOD this server started.", "inputSchema": {"type": "object", "properties": {}}},
     {"name": "game_status", "description": "Is HOOD running and connected? Process id and bridge port.", "inputSchema": {"type": "object", "properties": {}}},
 ]
@@ -85,6 +91,7 @@ class Game:
         self.bridge = None
         self.port = 0
         self.token = ""
+        self.options = {}
 
     def running(self):
         return self.proc is not None and self.proc.poll() is None
@@ -93,18 +100,21 @@ class Game:
         return {"running": self.running(), "connected": self.running() and self.bridge is not None,
                 "pid": self.proc.pid if self.running() else None, "port": self.port if self.running() else None}
 
-    def start(self, visible=False, menu=False):
+    def start(self, visible=False, menu=False, workshop=False, mods=()):
         if self.running():
             return {**self.status(), "note": "already running"}
+        self.options = {"visible": visible, "menu": menu, "workshop": workshop, "mods": list(mods)}
         exe = launch.find_hood_exe()
         if not exe:
             raise RuntimeError("HOOD.exe not found in any Steam library. Set HOOD_EXE to its path.")
+        installed = [install.install_mod(m) for m in mods]
+        others = hood_pids()
         with socket.socket() as s:
             s.bind(("127.0.0.1", 0))
             self.port = s.getsockname()[1]
         self.token = secrets.token_hex(16)
         env = dict(os.environ, GABP_SERVER_PORT=str(self.port), GABP_TOKEN=self.token, GABS_GAME_ID="hood")
-        flags = GAME_FLAGS + ([] if menu else ["--solo", "--no-save"])
+        flags = [f for f in GAME_FLAGS if workshop is False or f != "--no-workshop"] + ([] if menu else ["--solo", "--no-save"])
         self.proc = launch.start(exe, flags, visible=visible, env=env)
         log(f"started HOOD pid {self.proc.pid}, bridge port {self.port}")
         deadline = time.time() + START_TIMEOUT
@@ -114,13 +124,28 @@ class Game:
                 # The game's main thread stalls while it loads the world: a hello can
                 # time out, and the mod takes the newest connection, so just retry.
                 self.bridge = Bridge(self.port, self.token, timeout=10)
-                return self.status()
+                break
             except (OSError, ConnectionError, ValueError) as e:
                 last = e
                 time.sleep(1)
-        err = "HOOD exited during startup" if not self.running() else f"no answer from the hood_bridge mod ({last})"
+        if self.bridge is None:
+            err = "HOOD exited during startup" if not self.running() else f"no answer from the hood_bridge mod ({last})"
+            self.stop()
+            raise RuntimeError(err + ". Is the mod installed and enabled? Run `python tools/install.py`.")
+        out = self.status()
+        if not menu:
+            out["world"] = self.call("wait_for_world", {"timeout_s": max(10, deadline - time.time())}).get("ready", False)
+        if installed:
+            out["installed"] = installed
+        if others:
+            out["warning"] = f"other HOOD.exe already running (pid {', '.join(map(str, others))}); they can hold the game's ports"
+        return out
+
+    def restart(self):
+        if not self.options:
+            raise RuntimeError("Nothing to restart. Call start_game first.")
         self.stop()
-        raise RuntimeError(err + ". Is the mod installed and enabled? Run `python tools/install.py`.")
+        return self.start(**self.options)
 
     def stop(self):
         if self.bridge:
@@ -162,13 +187,25 @@ class Game:
         return reply.get("result", {})
 
 
+def hood_pids():
+    out = subprocess.run(["tasklist", "/FI", "IMAGENAME eq HOOD.exe", "/FO", "CSV", "/NH"], capture_output=True, text=True).stdout
+    return [int(row.split('","')[1]) for row in out.splitlines() if row.lower().startswith('"hood.exe"')]
+
+
+def dumps(data):
+    return json.dumps(data, separators=(",", ":"))
+
+
 game = Game()
 
 
 def tool_result(name, args):
     try:
         if name == "start_game":
-            data = game.start(bool(args.get("visible", False)), bool(args.get("menu", False)))
+            data = game.start(bool(args.get("visible", False)), bool(args.get("menu", False)),
+                              bool(args.get("workshop", False)), args.get("mods") or [])
+        elif name == "restart_game":
+            data = game.restart()
         elif name == "stop_game":
             data = game.stop()
         elif name == "game_status":
@@ -179,10 +216,11 @@ def tool_result(name, args):
             return {"content": [{"type": "text", "text": f"unknown tool: {name}"}], "isError": True}
     except Exception as e:  # every failure goes back to the agent as a tool error
         return {"content": [{"type": "text", "text": str(e)}], "isError": True}
-    content = [{"type": "text", "text": json.dumps(data)}]
-    shot = pathlib.Path(data.get("path", "")) if name == "screenshot" else None
-    if shot and shot.is_file():
-        content.append({"type": "image", "mimeType": "image/png", "data": base64.b64encode(shot.read_bytes()).decode()})
+    preview = pathlib.Path(data.pop("preview", "")) if name == "screenshot" and data.get("preview") else None
+    content = [{"type": "text", "text": dumps(data)}]
+    if preview and preview.is_file():
+        content.append({"type": "image", "mimeType": "image/jpeg", "data": base64.b64encode(preview.read_bytes()).decode()})
+        preview.unlink()
     return {"content": content, "isError": False}
 
 
@@ -192,7 +230,8 @@ def handle(msg):
         wanted = params.get("protocolVersion")
         return {"protocolVersion": wanted if wanted in PROTOCOL_VERSIONS else PROTOCOL_VERSIONS[0],
                 "capabilities": {"tools": {}}, "serverInfo": SERVER_INFO,
-                "instructions": "Call start_game first (about a minute), then wait_for_world, then any game tool. stop_game when done."}
+                "instructions": "Call start_game first (about 30 s; pass mods to install yours), then any game tool. "
+                                "After editing a mod, restart_game. Multi-step or async work: run_script. stop_game when done."}
     if method == "ping":
         return {}
     if method == "tools/list":
@@ -224,7 +263,7 @@ def main():
                 # Includes server/discover: legacy-handshake servers answer it with an
                 # error so newer clients fall back to initialize.
                 reply = {"jsonrpc": "2.0", "id": msg["id"], "error": {"code": -32601, "message": f"method not found: {e}"}}
-            out.write(json.dumps(reply) + "\n")
+            out.write(dumps(reply) + "\n")
             out.flush()
     finally:
         game.stop()
