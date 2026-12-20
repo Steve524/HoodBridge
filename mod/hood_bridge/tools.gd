@@ -200,7 +200,7 @@ func _walk(n: Node, level: int, depth: int, cap: int, find: String, out: PackedS
 		var hidden := n.get_child_count() if level >= depth else 0
 		out.append("  ".repeat(level) + line + (" [+%d]" % hidden if hidden > 0 else ""))
 	elif find in String(n.name).to_lower() or find in n.get_class().to_lower() or find in script_path.to_lower():
-		out.append(str(n.get_path()) + " " + line.get_slice(" ", 1) + (" " + script_path.trim_prefix("res://") if script_path != "" else ""))
+		out.append(str(n.get_path()) + " " + n.get_class() + (" " + script_path.trim_prefix("res://") if script_path != "" else ""))
 	if level < depth:
 		for c in n.get_children():
 			if _walk(c, level + 1, depth, cap, find, out):
@@ -221,7 +221,7 @@ func _eval(args: Dictionary) -> Dictionary:
 
 
 func _run_script(args: Dictionary) -> Dictionary:
-	var code := str(args.get("code", "")).replace("\r\n", "\n")
+	var code := _tabs(str(args.get("code", "")).replace("\r\n", "\n"))
 	var src := SCRIPT_HEAD
 	if code.begins_with("func ") or code.contains("\nfunc "):
 		src += code  # whole members; must define func run()
@@ -249,6 +249,23 @@ func _run_script(args: Dictionary) -> Dictionary:
 	return out
 
 
+## Space indentation as tabs: SCRIPT_HEAD indents with tabs and GDScript
+## refuses a file that mixes the two. The smallest space indent is one level.
+static func _tabs(code: String) -> String:
+	var lines := code.split("\n")
+	var unit := 0
+	for line in lines:
+		var n := line.length() - line.lstrip(" ").length()
+		if n > 0 and line.strip_edges() != "" and (unit == 0 or n < unit):
+			unit = n
+	if unit == 0:
+		return code
+	for i in lines.size():
+		var n := lines[i].length() - lines[i].lstrip(" ").length()
+		lines[i] = "\t".repeat(n / unit) + lines[i].substr(n)
+	return "\n".join(lines)
+
+
 ## godot.log's size now, to read what gets logged after.
 func _log_size() -> int:
 	var f := FileAccess.open(GODOT_LOG, FileAccess.READ)
@@ -265,7 +282,8 @@ func _log_errors(mark: int) -> String:
 	var keep := PackedStringArray()
 	var take_next := false
 	for line: String in f.get_buffer(f.get_length() - mark).get_string_from_utf8().split("\n"):
-		var is_err := line.begins_with("ERROR") or line.begins_with("SCRIPT ERROR") or line.contains("Parse Error")
+		var is_err := line.begins_with("ERROR") or line.begins_with("SCRIPT ERROR") or line.begins_with("USER ERROR") \
+				or line.begins_with("USER SCRIPT ERROR") or line.contains("Parse Error")
 		if is_err or (take_next and line.strip_edges().begins_with("at:")):
 			keep.append(line.strip_edges())
 		take_next = is_err

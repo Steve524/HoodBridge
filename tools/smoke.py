@@ -120,6 +120,8 @@ def main(argv):
         check("run_script: lambda, await, ternary, echo", not err and data.get("value") == [2, 4, 6] and data.get("output") == ["hi"], json.dumps(data))
         data, err, _ = m.call("run_script", code="func helper() -> int:\n\treturn JSON.parse_string(\"[7]\")[0]\n\nfunc run():\n\treturn helper()")
         check("run_script: members and class names", not err and data.get("value") == 7, json.dumps(data))
+        data, err, _ = m.call("run_script", code="var s := 0\nfor i in 3:\n    if i > 0:\n        s += i\nreturn s")
+        check("run_script: space indentation", not err and data.get("value") == 3, json.dumps(data))
         data, err, _ = m.call("run_script", code="return nope +")
         check("run_script compile error -> error with reason", err and "compile" in data, data)
         data, err, _ = m.call("run_script", code="var n = null\nreturn n.get_path()")

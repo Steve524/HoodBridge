@@ -63,9 +63,10 @@ def install_mod(src):
         raise FileNotFoundError(f"no mod.json in {src}")
     mod_id = json.loads(manifest.read_text(encoding="utf-8")).get("id") or src.name
     dest = USERDATA / "mods" / mod_id
-    if dest.exists():
-        shutil.rmtree(dest)
-    shutil.copytree(src, dest)
+    if dest.resolve() != src:  # a mod developed in place is already there
+        if dest.exists():
+            shutil.rmtree(dest)
+        shutil.copytree(src, dest)
     cfg_set(MODS_CFG, "mods", mod_id, "true")
     cfg_set(MODS_CFG, "consent", mod_id, f'"{mod_sha(dest)}"')
     return mod_id
