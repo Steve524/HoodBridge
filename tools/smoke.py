@@ -1,9 +1,9 @@
 """End-to-end check: run hood_mcp.py as an MCP client would, start HOOD (hidden,
-solo, no save), call every tool, stop the game.
+solo, no save), call every tool, stop the game, then a co-op pair.
 
   python tools/smoke.py [--visible]
 
-Run tools/install.py first. Takes 1 to 2 minutes. Exits non-zero on any failure.
+Run tools/install.py first. Takes 4 to 5 minutes. Exits non-zero on any failure.
 """
 import json, socket, subprocess, sys, time, pathlib
 
@@ -78,8 +78,11 @@ def main(argv):
         check("initialize", r["result"]["serverInfo"]["name"] == "hoodbridge", json.dumps(r["result"]["protocolVersion"]))
         r = m.rpc("server/discover")
         check("server/discover -> method not found (legacy fallback)", r.get("error", {}).get("code") == -32601)
-        names = [t["name"] for t in m.rpc("tools/list")["result"]["tools"]]
-        check("tools/list", len(names) == 18 and "run_script" in names and "start_game" in names and "screenshot" in names, ", ".join(names))
+        tools = {t["name"]: t for t in m.rpc("tools/list")["result"]["tools"]}
+        names = list(tools)
+        check("tools/list", len(names) == 19 and "run_script" in names and "start_game" in names and "click" in names, ", ".join(names))
+        check("tools/list: coop on start_game, instance on game tools", "coop" in tools["start_game"]["inputSchema"]["properties"]
+              and "instance" in tools["player"]["inputSchema"]["properties"] and "instance" not in tools["stop_game"]["inputSchema"]["properties"])
         data, err, _ = m.call("status")
         check("game tool before start -> error", err and "start_game" in data, data)
         t0 = time.time()
@@ -136,6 +139,42 @@ def main(argv):
         time.sleep(1)
         after = m.call("eval", expression=phone)[0].get("value")
         check("press_action toggle_phone flips the phone", isinstance(before, bool) and after == (not before), f"{before} -> {after}")
+        data, err, _ = m.call("player", instance=2)
+        check("instance 2 without coop -> error", err and "coop" in data, data)
+        page = 'autoload("UIManager").find_window("phone")._page'
+        if not m.call("eval", expression='autoload("UIManager").find_window("phone").is_open')[0].get("value"):
+            m.call("press_action", action="toggle_phone")
+            time.sleep(1)
+        # A new game opens the phone on a story call: hang up, go to the home page.
+        m.call("run_script", code='var ph = autoload("UIManager").find_window("phone")\nph._hang_up_all()\nawait wait(0.5)\nph._show_home()')
+        data, err, _ = m.call("click", text="menu")
+        time.sleep(0.3)
+        check("click text=menu opens the phone menu", not err and data.get("hit") == data.get("target")
+              and m.call("eval", expression=page)[0].get("value") == "menu", json.dumps(data)[-120:])
+        data, err, _ = m.call("click", text="bank", hover=True)
+        label = m.call("eval", expression='autoload("UIManager").find_window("phone").app_label()')[0].get("value")
+        check("click hover shows the app name", not err and label == "BANK", label)
+        data, err, _ = m.call("click", path=data.get("target", ""))
+        time.sleep(0.3)
+        check("click path opens the bank app", not err and m.call("eval", expression=page)[0].get("value") == "bank", json.dumps(data)[-120:])
+        data, err, _ = m.call("click", text="no such button text")
+        check("click unknown text -> error", err and "no visible Control" in data, data)
+        m.call("eval", expression='autoload("UIManager").close_all()')
+        data, err, _ = m.call("screenshot", seconds=1, trace="player")
+        gif_path = pathlib.Path(data.get("path", "")) if not err else pathlib.Path()
+        check("record 1 s GIF with a physics trace", not err and data.get("frames") == 15 and gif_path.suffix == ".gif"
+              and gif_path.read_bytes()[:6] == b"GIF89a" and abs(data.get("trace_ticks", 0) - 60) <= 6, json.dumps(data))
+        data, err, _ = m.call("screenshot", frames=3, format="frames", fps=50, max_width=320)
+        pngs = sorted(pathlib.Path(data.get("path", ".")).glob("frame_*.png")) if not err else []
+        check("record PNG frames", len(pngs) == 3 and data.get("width") == 320, json.dumps(data))
+        data, err, _ = m.call("screenshot", seconds=0.5, fps=50, trace="player")
+        ticks = data.get("trace_ticks", 0)
+        restored = m.call("run_script", code="return [Engine.time_scale, Engine.physics_ticks_per_second]")[0].get("value")
+        check("record at 50 fps: physics keeps a fixed step, engine restored after", not err and data.get("frames") == 25
+              and abs(ticks - 30) <= 4 and restored == [1.0, 60], f"{json.dumps(data)} restored={restored}")
+        data, err, _ = m.call("logs", lines=500, source="game", filter="res://mods/hood_bridge/")
+        ours = [l for l in data.get("godot_log", "").splitlines() if any(f in l for f in ("_click", "_find_text", "_record", "_grab", "_trace_row"))]
+        check("click and record log no errors", not err and not ours, "\n".join(ours[:5]))
         data, err, _ = m.call("mods")
         ids = [x["id"] for x in data.get("mods", [])] if not err else []
         check("mods lists hood_bridge", "hood_bridge" in ids, json.dumps(ids))
@@ -162,6 +201,21 @@ def main(argv):
         check("HOOD closed", not hood_running())
         data, err, _ = m.call("game_status")
         check("game_status after stop", data.get("running") is False, json.dumps(data))
+        t0 = time.time()
+        data, err, _ = m.call("start_game", coop=True)
+        check("start_game coop: host and client in the world", not err and data.get("world") is True
+              and data.get("client", {}).get("world") is True, f"{time.time() - t0:.0f}s {json.dumps(data)}")
+        if not err:
+            check("client is not the server", m.call("eval", expression="multiplayer.is_server()", instance=2)[0].get("value") is False)
+            data, err, _ = m.call("eval", expression='autoload("Net").peers.size()')
+            check("host sees two players", data.get("value") == 2, json.dumps(data))
+            data, err, _ = m.call("player", instance=2)
+            check("player instance=2", not err and isinstance(data.get("position"), list), json.dumps(data)[:200])
+            data, err, _ = m.call("logs", lines=200, source="game", filter="[load] join", instance=2)
+            check("client logs are its own", not err and "join" in data.get("godot_log", ""), json.dumps(data)[:200])
+            data, err, _ = m.call("stop_game")
+            time.sleep(2)
+            check("stop_game closes both", not err and not hood_running(), json.dumps(data))
     finally:
         m.close()
         if hood_running():
