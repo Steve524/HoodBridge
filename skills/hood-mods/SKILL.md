@@ -11,7 +11,7 @@ HoodBridge is an MCP server that launches HOOD and drives it. Its tool descripti
 
 1. `start_game` with `mods: ["<absolute path to your mod folder>"]`. It copies the mod in, enables it, writes Mod Guard consent, and returns once the world is up (~30 s). Deploy and approve scripts are not needed.
 2. Test with tools (below).
-3. Edit the mod, then `restart_game`. It reinstalls the same mods and starts again with the same options. Every file change needs fresh consent, and restart_game handles that.
+3. Edit the mod, then `restart_game`. It reinstalls the same mods and starts again with the same options. Every file change needs fresh consent, and restart_game handles that. There is no faster reload: HOOD can't swap a running mod's files, so batch your edits and test several things per start.
 4. `stop_game` when done.
 
 Close the game with `stop_game` every time. A forced kill (`taskkill /F`) trips HOOD's crash guard, which turns off every mod on the next boot. If mods come up disabled, start again with `mods` (it re-enables them) and check with the `mods` tool.
@@ -28,6 +28,29 @@ One agent drives the game at a time. The solo world never saves, so save/load pa
 - `eval` is for one quick read (`autoload("GameState").money`).
 
 Handy game hooks: `autoload("GameState").add_money(n)`, `.time_of_day` (0..1), `autoload("UIManager").close_all()` (clears the phone or a story call that pops over your UI), `autoload("HoodModLoader").list()` (each row has `guard`, the Mod Guard verdict).
+
+## Click UI
+
+`click` with `text` (button text, label, tooltip, or a phone app's name) or `path` sends real mouse events into the Control's own viewport, so phone apps work too. `hover: true` only moves the pointer (fires `mouse_entered`). Don't emit `pressed` or call private methods with `eval`.
+
+- It returns `target` and `hit`. A `warning` means something covered the Control.
+- Several matches return their paths: pass one as `path`.
+- A new game opens the phone on a story call (`_page` is `incoming`) that `close_all()` doesn't end. Before testing phone UI: `var ph = autoload("UIManager").find_window("phone")`, then `ph._hang_up_all()` and `ph._show_home()` in one `run_script`. `press_action toggle_phone` toggles, so check `ph.is_open` first.
+
+## Record a GIF
+
+`screenshot` with `seconds` (or `frames`) records instead of taking one shot: a GIF by default, `format: "frames"` for PNGs, `node` for a SubViewport. It returns the folder or GIF path, no inline image.
+
+- Frames sit on a fixed grid of game time at `fps` (default 15). When the hidden window renders slower than that, game time slows for the recording (`slowed_to`), with each physics step still 1/60 s. Don't write capture scripts or touch `Engine.time_scale` yourself.
+- `trace: "player"` (or a node path) writes `trace.csv`: position, velocity, on floor, on wall, every physics tick. Use it to check movement numbers instead of eyeballing frames.
+- Keep GIFs short (a few seconds at 480 wide). Look at one frame as PNG with `format: "frames"` if you need to see it.
+
+## Co-op
+
+`start_game {coop: true}` hosts a co-op world and starts a second HOOD that joins it (about 2 minutes). Add `instance: 2` to any game tool to drive the client; leave it out for the host. `stop_game` and `restart_game` handle both.
+
+- The client is a separate player (`local:hoodbridge-client`), not the host's Steam account. `teleport` and `give_item` are host only.
+- The client has its own `godot.log` (`logs` with `instance: 2`). `mods_log.txt` is shared.
 
 ## Spend few tokens
 

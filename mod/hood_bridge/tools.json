@@ -30,7 +30,7 @@
   },
   {
     "name": "screenshot",
-    "description": "Save a PNG of the game view (or a SubViewport node). Returns its path; MCP clients also get a small JPEG to look at.",
+    "description": "Save a PNG of the game view (or a SubViewport node). Returns its path; MCP clients also get a small JPEG to look at. With seconds or frames: record a GIF (or PNG frames) at a steady rate instead; game time slows while recording if the window can't keep up.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -40,11 +40,31 @@
         },
         "max_width": {
           "type": "number",
-          "description": "Width of the inline JPEG preview (default 800)."
+          "description": "Width of the inline JPEG preview (default 800), or of a recording (default 480)."
         },
         "image": {
           "type": "boolean",
           "description": "Send the inline preview (default true). false = path only, fewest tokens."
+        },
+        "seconds": {
+          "type": "number",
+          "description": "Record this many seconds of game time (max 30)."
+        },
+        "frames": {
+          "type": "number",
+          "description": "Record this many frames (max 600)."
+        },
+        "fps": {
+          "type": "number",
+          "description": "Recording frame rate (default 15, max 50)."
+        },
+        "format": {
+          "type": "string",
+          "description": "gif (default) or frames (a folder of PNGs)."
+        },
+        "trace": {
+          "type": "string",
+          "description": "player or a node path: log its position, velocity, on floor/wall every physics tick to trace.csv."
         }
       }
     },
@@ -236,6 +256,28 @@
       "required": [
         "action"
       ]
+    },
+    "tags": []
+  },
+  {
+    "name": "click",
+    "description": "Click or hover a Control by path or visible text (text, tooltip, phone app name), with real mouse events in its own viewport. Returns what the pointer hit.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "Node path of the Control."
+        },
+        "text": {
+          "type": "string",
+          "description": "Or its visible text (exact match first, then substring; case-insensitive)."
+        },
+        "hover": {
+          "type": "boolean",
+          "description": "Only move the pointer onto it (default false)."
+        }
+      }
     },
     "tags": []
   },

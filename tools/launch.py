@@ -94,10 +94,12 @@ def wait_for(check, seconds):
     return None
 
 
-def start(exe, game_args, visible=False, env=None):
+def start(exe, game_args, visible=False, env=None, log=GODOT_LOG):
     """Starts HOOD windowed and returns its Popen. A background thread hides the
-    window and puts the player's settings back once the game has read them."""
-    log_mtime = GODOT_LOG.stat().st_mtime if GODOT_LOG.exists() else 0
+    window and puts the player's settings back once the game has read them.
+    log: where the game writes its log (a second instance needs its own)."""
+    log = pathlib.Path(log)
+    log_mtime = log.stat().st_mtime if log.exists() else 0
     env = dict(os.environ if env is None else env)
     for name in _FOLDERS:
         env.setdefault(name, _folder(name))
@@ -107,7 +109,8 @@ def start(exe, game_args, visible=False, env=None):
         si.dwFlags, si.wShowWindow = subprocess.STARTF_USESHOWWINDOW, 4  # SW_SHOWNOACTIVATE
         # Game flags after "--" (user args): HOOD then defaults to windowed even with no
         # saved choice, and still reads its flags there.
-        proc = subprocess.Popen([exe, "--resolution", f"{WIN_W}x{WIN_H}", "--", *game_args],
+        own_log = ["--log-file", str(log)] if log != GODOT_LOG else []
+        proc = subprocess.Popen([exe, "--resolution", f"{WIN_W}x{WIN_H}", *own_log, "--", *game_args],
                                 cwd=os.path.dirname(exe), startupinfo=si, env=env,
                                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     except BaseException:
@@ -120,8 +123,8 @@ def start(exe, game_args, visible=False, env=None):
             if hwnd and hwnd is not True and not visible:
                 user32.SetWindowPos(hwnd, 0, -WIN_W - 4000, 0, 0, 0, 0x1 | 0x4 | 0x10)  # NOSIZE|NOZORDER|NOACTIVATE
             # The game reads settings.cfg at boot; the mod loader's log line comes after.
-            wait_for(lambda: proc.poll() is not None or (GODOT_LOG.exists() and GODOT_LOG.stat().st_mtime != log_mtime
-                     and "[Mods]" in GODOT_LOG.read_text(encoding="utf-8", errors="replace")), 60)
+            wait_for(lambda: proc.poll() is not None or (log.exists() and log.stat().st_mtime != log_mtime
+                     and "[Mods]" in log.read_text(encoding="utf-8", errors="replace")), 60)
             time.sleep(2)
         finally:
             restore_settings()
