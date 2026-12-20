@@ -2,7 +2,7 @@
 
 # HoodBridge
 
-An MCP server for [HOOD](https://store.steampowered.com/app/5165390/HOOD/). Your AI agent can start the game, look at it, and drive it: read the player, give items, teleport, press keys, take screenshots, and run game script expressions. Handy for testing your own HOOD mods.
+An MCP server for [HOOD](https://store.steampowered.com/app/5165390/HOOD/). Your AI agent can start the game, look at it, and drive it: read the player, give items, teleport, press keys, take screenshots, and run game scripts. Handy for testing your own HOOD mods.
 
 ```
 AI agent ← MCP (stdio) → hood_mcp.py ← local TCP, token → hood_bridge mod → HOOD
@@ -57,8 +57,10 @@ args = ['C:\path\to\HoodBridge\hood_mcp.py']
 
 ## Use
 
-1. `start_game`: launches HOOD in a hidden window, straight into a solo world that never saves. It takes about a minute. Pass `visible: true` to see the window, or `menu: true` to stay on the title screen.
-2. `wait_for_world`, then any game tool.
+1. `start_game`: launches HOOD in a hidden window, straight into a solo world that never saves, and returns once the world is up (about 30 s). Options:
+   - `mods`: absolute paths of your mod folders. Each is copied in, enabled and approved first.
+   - `visible: true` shows the window. `menu: true` stays on the title screen. `workshop: true` keeps Steam Workshop on (to publish).
+2. Any game tool. After you edit your mod, `restart_game` reinstalls it and starts again with the same options.
 3. `stop_game` when done. The game also closes when your client disconnects.
 
 The default solo session never saves. With `menu: true` the game runs normally, so anything you load or start from the menu can read and write your real saves. HOOD's saved fullscreen setting overrides the windowed flag, so the launcher turns `fullscreen` off in `settings.cfg` while the game boots and restores it right after.
@@ -67,26 +69,27 @@ The default solo session never saves. With `menu: true` the game runs normally, 
 
 | Tool | Does |
 |---|---|
-| `start_game` / `stop_game` / `game_status` | Start, stop, check the game |
+| `start_game` / `restart_game` / `stop_game` / `game_status` | Start (and install your mods), restart after an edit, stop, check the game |
 | `status` | Game version, in a world or not, FPS, day, clock, money |
 | `wait_for_world` | Waits until the world and local player are up |
-| `screenshot` | PNG of the game view, as an image plus its file path |
+| `screenshot` | Saves a PNG of the game view or a SubViewport. Returns its path plus a small JPEG preview (`image: false` for the path only) |
 | `player` | Position, facing, health, hunger, money, inventory |
-| `teleport` | Moves the player |
+| `teleport` | Moves the player, reports where they landed |
 | `items` | Item ids and names, with a filter |
 | `give_item` | Gives the player an item |
 | `toast` | Shows a message in game |
-| `scene_tree` | Nodes under a path: class, script |
+| `scene_tree` | Compact tree under a path (name, class, script), or `find` nodes by name/class/script |
 | `eval` | One GDScript expression. Names: `hood`, `tree`, `root`, `player`, plus `autoload(name)` and `node(path)` |
+| `run_script` | Real GDScript with `await`, lambdas and class names. Adds `wait(s)`, `frames(n)`, `echo(v)`. Script errors come back from the log |
 | `press_action` | Holds an input action, e.g. `interact`, `toggle_phone` |
-| `logs` | Tail of `godot.log` plus `mods_log.txt` |
+| `logs` | Tail of `godot.log` and `mods_log.txt`, with `filter` and `source` |
 | `mods` | Every mod the loader found, with status |
 
 ## Safety
 
 - The mod does nothing unless HoodBridge starts the game. It reads a port and a one-time token from its environment.
 - It listens only on 127.0.0.1 and refuses any client without that token.
-- `eval` runs code inside the game, so only connect agents you trust.
+- `eval` and `run_script` run code inside the game, so only connect agents you trust.
 
 ## Using GABS instead
 

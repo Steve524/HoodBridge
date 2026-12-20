@@ -30,10 +30,23 @@
   },
   {
     "name": "screenshot",
-    "description": "Save a PNG of the game view. Returns its absolute path.",
+    "description": "Save a PNG of the game view (or a SubViewport node). Returns its path; MCP clients also get a small JPEG to look at.",
     "inputSchema": {
       "type": "object",
-      "properties": {}
+      "properties": {
+        "node": {
+          "type": "string",
+          "description": "Path of a Viewport/SubViewport to capture instead (default: the game view)."
+        },
+        "max_width": {
+          "type": "number",
+          "description": "Width of the inline JPEG preview (default 800)."
+        },
+        "image": {
+          "type": "boolean",
+          "description": "Send the inline preview (default true). false = path only, fewest tokens."
+        }
+      }
     },
     "tags": [
       "read-only",
@@ -54,7 +67,7 @@
   },
   {
     "name": "teleport",
-    "description": "Move the local player to x, y, z (host only).",
+    "description": "Move the local player to x, y, z (host only). Returns where the player is a few physics frames later.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -140,7 +153,7 @@
   },
   {
     "name": "scene_tree",
-    "description": "List nodes under a path: path, class, script.",
+    "description": "Compact node tree under a path, one line per node: name Class script [+hidden children]. With find: full paths of matching nodes.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -150,11 +163,15 @@
         },
         "depth": {
           "type": "number",
-          "description": "Levels down (default 2)."
+          "description": "Levels down (default 2; 12 with find)."
+        },
+        "find": {
+          "type": "string",
+          "description": "Substring of a node name, class or script path (case-insensitive)."
         },
         "max_nodes": {
           "type": "number",
-          "description": "Cap on nodes listed (default 200)."
+          "description": "Cap on lines (default 150)."
         }
       }
     },
@@ -165,7 +182,7 @@
   },
   {
     "name": "eval",
-    "description": "Evaluate one GDScript expression. Names: hood, tree, root, player. Methods on self: autoload(name), node(path).",
+    "description": "Evaluate one GDScript expression. Names: hood, tree, root, player. Methods on self: autoload(name), node(path). No lambdas, ternaries or class names: use run_script for those.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -176,6 +193,27 @@
       },
       "required": [
         "expression"
+      ]
+    },
+    "tags": []
+  },
+  {
+    "name": "run_script",
+    "description": "Run GDScript in the game, with await. code is the body of func run() (its return value comes back), or whole members that define func run(). In scope: hood, tree, root, player, autoload(name), node(path), wait(seconds), frames(n), echo(value) (collected into output), plus autoloads, engine singletons and class names. Runtime errors come back from the log.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string",
+          "description": "GDScript, e.g. \"await wait(1)\\nreturn player.global_position\"."
+        },
+        "timeout_s": {
+          "type": "number",
+          "description": "Seconds before the call counts as lost (default 60)."
+        }
+      },
+      "required": [
+        "code"
       ]
     },
     "tags": []
@@ -203,13 +241,21 @@
   },
   {
     "name": "logs",
-    "description": "Tail the game log and the mods log.",
+    "description": "Tail godot.log and mods_log.txt, optionally filtered.",
     "inputSchema": {
       "type": "object",
       "properties": {
         "lines": {
           "type": "number",
-          "description": "Lines of godot.log (default 60)."
+          "description": "Lines from the end of each log (default 40)."
+        },
+        "filter": {
+          "type": "string",
+          "description": "Keep only lines containing this (case-insensitive), e.g. ERROR or your mod id."
+        },
+        "source": {
+          "type": "string",
+          "description": "game, mods or both (default both)."
         }
       }
     },

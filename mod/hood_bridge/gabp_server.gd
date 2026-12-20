@@ -53,13 +53,11 @@ func _process(_delta: float) -> void:
 		# on a connection we may not have seen close yet (e.g. during a load).
 		_drop()
 		_peer = _server.take_connection()
-		log_fn.call("client connected")
 	if _peer == null:
 		return
 	_peer.poll()
 	var status := _peer.get_status()
 	if status == StreamPeerTCP.STATUS_ERROR or status == StreamPeerTCP.STATUS_NONE:
-		log_fn.call("client disconnected")
 		_drop()
 		return
 	if status != StreamPeerTCP.STATUS_CONNECTED:
@@ -138,7 +136,6 @@ func _handle(msg: Dictionary) -> void:
 			return
 		_authed = true
 		_reply(id, _welcome())
-		log_fn.call("GABS session started")
 		return
 	match method:
 		"tools/list":
