@@ -56,6 +56,32 @@ class InstallSafetyTests(unittest.TestCase):
                 finally:
                     install.USERDATA, install.MODS_CFG = old
 
+    def test_non_object_manifest_and_symlink_destination_are_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            src = root / "src"
+            src.mkdir()
+            userdata = root / "userdata"
+            mods = userdata / "mods"
+            mods.mkdir(parents=True)
+            old = install.USERDATA, install.MODS_CFG
+            install.USERDATA, install.MODS_CFG = userdata, userdata / "mods.cfg"
+            try:
+                (src / "mod.json").write_text("[]", encoding="utf-8")
+                with self.assertRaises(ValueError):
+                    install.install_mod(src)
+                (src / "mod.json").write_text(json.dumps({"id": "safe"}), encoding="utf-8")
+                outside = root / "outside"
+                outside.mkdir()
+                try:
+                    (mods / "safe").symlink_to(outside, target_is_directory=True)
+                except OSError:
+                    self.skipTest("creating directory symlinks requires Windows developer mode")
+                with self.assertRaises(ValueError):
+                    install.install_mod(src)
+            finally:
+                install.USERDATA, install.MODS_CFG = old
+
 
 class SettingsSafetyTests(unittest.TestCase):
     def test_nested_windowed_boots_restore_only_after_last_release(self):

@@ -138,7 +138,7 @@ def start(exe, game_args, visible=False, env=None, log=GODOT_LOG):
             if released:
                 return
             released = True
-        restore_settings()
+            restore_settings()
 
     proc.release_settings = release_settings_once
 

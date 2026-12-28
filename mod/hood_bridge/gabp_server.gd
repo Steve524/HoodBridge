@@ -115,11 +115,11 @@ func _process_pending() -> void:
 			_drop_pending()
 		return
 	var msg: Variant = JSON.parse_string(_pending_buf.slice(start, start + length).get_string_from_utf8())
-	if not msg is Dictionary or String(msg.get("type", "")) != "request":
+	if not msg is Dictionary or str(msg.get("type", "")) != "request":
 		_drop_pending()
 		return
 	var params: Dictionary = msg.get("params", {}) if msg.get("params") is Dictionary else {}
-	if String(msg.get("method", "")) != "session/hello" or str(params.get("token", "")) != token or token == "":
+	if str(msg.get("method", "")) != "session/hello" or str(params.get("token", "")) != token or token == "":
 		log_fn.call("refused a client: bad or missing token")
 		_send_on(_pending, {"v": "gabp/1", "id": str(msg.get("id", "")), "type": "response",
 			"error": {"code": -32001, "message": "unauthorized"}})
@@ -199,10 +199,10 @@ static func _find(hay: PackedByteArray, needle: PackedByteArray) -> int:
 
 
 func _handle(msg: Dictionary) -> void:
-	if String(msg.get("type", "")) != "request":
+	if str(msg.get("type", "")) != "request":
 		return
 	var id := str(msg.get("id", ""))
-	var method := String(msg.get("method", ""))
+	var method := str(msg.get("method", ""))
 	var params: Dictionary = msg.get("params", {}) if msg.get("params") is Dictionary else {}
 	if not _authed:
 		if method != "session/hello" or str(params.get("token", "")) != token or token == "":
