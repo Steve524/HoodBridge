@@ -43,6 +43,7 @@ Handy game hooks: `autoload("GameState").add_money(n)`, `.time_of_day` (0..1), `
 
 - Frames sit on a fixed grid of game time at `fps` (default 15). When the hidden window renders slower than that, game time slows for the recording (`slowed_to`), with each physics step still 1/60 s. Don't write capture scripts or touch `Engine.time_scale` yourself.
 - `trace: "player"` (or a node path) writes `trace.csv`: position, velocity, on floor, on wall, every physics tick. Use it to check movement numbers instead of eyeballing frames.
+- For a GIF people will see (a Workshop page, a README): `format: "workshop"`. It picks colors for the clip and returns the largest size that fits in 1 MB, starting from 640 wide. 2 to 4 seconds looks best; longer clips come out smaller. Close the phone and UI first, and keep the camera still when you can: still areas cost almost nothing.
 - Keep GIFs short (a few seconds at 480 wide). Look at one frame as PNG with `format: "frames"` if you need to see it.
 
 ## Co-op
@@ -79,7 +80,7 @@ return done[0]
 - The preview image must sit inside the mod folder and be 1 MB at most.
 - On first publish the game writes `workshop_id` into the installed copy's `mod.json`. Copy it back into your source `mod.json`, or the next publish creates a second item.
 - `legal: true` means the author must accept Steam's Workshop agreement before the item shows.
-- Steam's description is BBCode and won't show images hosted on GitHub. Gallery images go up through `Steam.addItemPreviewFile` in a later item update; keep GIFs under ~1 MB.
+- Steam's description is BBCode and won't show images hosted on GitHub. Gallery images go up through `Steam.addItemPreviewFile` in a later item update; record those with `format: "workshop"` (under 1 MB).
 
 ## When the game's API is unclear
 

@@ -164,6 +164,10 @@ def main(argv):
         gif_path = pathlib.Path(data.get("path", "")) if not err else pathlib.Path()
         check("record 1 s GIF with a physics trace", not err and data.get("frames") == 15 and gif_path.suffix == ".gif"
               and gif_path.read_bytes()[:6] == b"GIF89a" and abs(data.get("trace_ticks", 0) - 60) <= 6, json.dumps(data))
+        data, err, _ = m.call("screenshot", seconds=2, format="workshop")
+        gif_path = pathlib.Path(data.get("path", "")) if not err else pathlib.Path()
+        check("record a Workshop GIF under 1 MB", not err and gif_path.read_bytes()[:6] == b"GIF89a"
+              and gif_path.stat().st_size == data.get("bytes") <= 1_000_000 and data.get("width", 0) >= 400, json.dumps(data))
         data, err, _ = m.call("screenshot", frames=3, format="frames", fps=50, max_width=320)
         pngs = sorted(pathlib.Path(data.get("path", ".")).glob("frame_*.png")) if not err else []
         check("record PNG frames", len(pngs) == 3 and data.get("width") == 320, json.dumps(data))

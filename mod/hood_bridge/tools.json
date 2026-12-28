@@ -40,7 +40,7 @@
         },
         "max_width": {
           "type": "number",
-          "description": "Width of the inline JPEG preview (default 800), or of a recording (default 480)."
+          "description": "Width of the inline JPEG preview (default 800), or of a recording (default 480, workshop 640)."
         },
         "image": {
           "type": "boolean",
@@ -60,7 +60,7 @@
         },
         "format": {
           "type": "string",
-          "description": "gif (default) or frames (a folder of PNGs)."
+          "description": "gif (default), frames (a folder of PNGs), or workshop: a GIF with good colors under 1 MB, to publish. Best at 2 to 4 seconds."
         },
         "trace": {
           "type": "string",
