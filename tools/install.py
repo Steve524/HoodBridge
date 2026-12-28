@@ -10,7 +10,7 @@
    game, for `gabs server --configDir <repo>/gabs`.
 Re-run after every change to the mod: any file change needs consent again.
 """
-import hashlib, json, os, shutil, sys, pathlib
+import hashlib, json, os, re, shutil, sys, pathlib
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import launch  # noqa: E402
@@ -62,7 +62,12 @@ def install_mod(src):
     if not manifest.is_file():
         raise FileNotFoundError(f"no mod.json in {src}")
     mod_id = json.loads(manifest.read_text(encoding="utf-8")).get("id") or src.name
-    dest = USERDATA / "mods" / mod_id
+    if not isinstance(mod_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]+", mod_id):
+        raise ValueError(f"invalid mod id: {mod_id!r}")
+    mods_dir = (USERDATA / "mods").resolve()
+    dest = mods_dir / mod_id
+    if dest.parent.resolve() != mods_dir:
+        raise ValueError(f"invalid mod destination: {dest}")
     if dest.resolve() != src:  # a mod developed in place is already there
         if dest.exists():
             shutil.rmtree(dest)

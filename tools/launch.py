@@ -30,24 +30,36 @@ SETTINGS = USERDATA / "settings.cfg"
 BACKUP = USERDATA / "settings.cfg.hoodbridge-backup"
 GODOT_LOG = USERDATA / "logs" / "godot.log"
 WIN_W, WIN_H = 1280, 720
+_settings_lock = threading.RLock()
+_windowed_users = 0
 
 user32 = ctypes.WinDLL("user32")
 EnumProc = ctypes.WINFUNCTYPE(W.BOOL, W.HWND, W.LPARAM)
 
 
 def restore_settings():
-    if BACKUP.exists():
-        shutil.copy2(BACKUP, SETTINGS)
-        BACKUP.unlink()
+    global _windowed_users
+    with _settings_lock:
+        if _windowed_users:
+            _windowed_users -= 1
+        if _windowed_users == 0 and BACKUP.exists():
+            shutil.copy2(BACKUP, SETTINGS)
+            BACKUP.unlink()
 
 
 def force_windowed():
-    restore_settings()  # a backup left by a crashed run is the player's real file
-    if not SETTINGS.exists():
-        return
-    shutil.copy2(SETTINGS, BACKUP)
-    text = SETTINGS.read_text(encoding="utf-8")
-    SETTINGS.write_text(re.sub(r"(?m)^fullscreen=true$", "fullscreen=false", text), encoding="utf-8")
+    global _windowed_users
+    with _settings_lock:
+        if _windowed_users == 0:
+            # A backup left by a crashed run is the player's real file.
+            if BACKUP.exists():
+                shutil.copy2(BACKUP, SETTINGS)
+                BACKUP.unlink()
+            if SETTINGS.exists():
+                shutil.copy2(SETTINGS, BACKUP)
+                text = SETTINGS.read_text(encoding="utf-8")
+                SETTINGS.write_text(re.sub(r"(?m)^fullscreen=true$", "fullscreen=false", text), encoding="utf-8")
+        _windowed_users += 1
 
 
 def find_hood_exe():
