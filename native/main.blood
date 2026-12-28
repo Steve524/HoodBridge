@@ -1,0 +1,184 @@
+/// hoodgif: turns raw RGB frames into an animated GIF, one frame per CPU core.
+/// The same bytes as tools/gif.py, which HoodBridge uses when this isn't there.
+///
+///   hoodgif FRAMES.rgb OUT.gif WIDTH HEIGHT DELAY,DELAY,...
+namespace hoodgif
+
+const CLEAR: u32 = 256
+const END: u32 = 257
+const FIRST_FREE: u32 = 258
+const MAX_CODES: u32 = 4096
+
+/// Slots in the string table: 4 times the codes it can hold, so probes stay short.
+const SLOTS: u64 = 16_384
+/// An unused slot. Real entries are `key << 12 | code` with codes from 258 up.
+const EMPTY: u32 = 0
+
+pub struct BadInput { pub message: str }
+
+/// Codes packed low bit first into GIF sub-blocks of up to 255 bytes.
+struct Packer {
+    priv out: Vec<u8>
+    priv acc: u64
+    priv bits: u32
+    priv block: u64
+}
+
+@inline
+priv fn Packer.byte(mut p: Packer, b: u8) {
+    if p.out.len() - p.block == 256 {
+        p.out[p.block] = 255
+        p.block = p.out.len()
+        p.out.push(0)
+    }
+    p.out.push(b)
+}
+
+@inline
+priv fn Packer.code(mut p: Packer, code: u32, size: u32) {
+    p.acc = p.acc | (code.to_u64() << p.bits)
+    p.bits += size
+    while p.bits >= 8 {
+        p.byte((p.acc & 255).to_u8())
+        p.acc = p.acc >> 8
+        p.bits -= 8
+    }
+}
+
+/// The last block's length, then the empty block that ends the image.
+priv fn Packer.finish(move p: Packer) -> Vec<u8> {
+    if p.bits > 0 {
+        p.byte((p.acc & 255).to_u8())
+    }
+    p.out[p.block] = (p.out.len() - p.block - 1).to_u8()
+    p.out.push(0)
+    p.out
+}
+
+/// A pixel's index in the fixed 6x7x6 palette.
+@inline
+priv fn color(r: u8, g: u8, b: u8) -> u32 {
+    (r.to_u32() * 6 >> 8) * 42 + (g.to_u32() * 7 >> 8) * 6 + (b.to_u32() * 6 >> 8)
+}
+
+priv fn push_u16(mut out: Vec<u8>, x: u64) {
+    out.push((x & 255).to_u8())
+    out.push((x >> 8 & 255).to_u8())
+}
+
+/// One frame's GIF blocks: delay, image header and LZW data. `rgb` is not empty.
+pub fn frame(rgb: [u8], width: u64, height: u64, delay_cs: u64) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity(rgb.len() / 4 + 64)
+    out.push(0x21)
+    out.push(0xf9)
+    out.push(4)
+    out.push(0)
+    push_u16(mut out, if delay_cs < 2 { 2 } else { delay_cs })
+    out.push(0)
+    out.push(0)
+    out.push(0x2c)
+    push_u16(mut out, 0)
+    push_u16(mut out, 0)
+    push_u16(mut out, width)
+    push_u16(mut out, height)
+    out.push(0)
+    out.push(8)
+    let block = out.len()
+    out.push(0)
+    let p = Packer { out: move out, acc: 0, bits: 0, block: block }
+
+    let table: Vec<u32> = Vec.filled(SLOTS, EMPTY)
+    let size: u32 = 9
+    let next = FIRST_FREE
+    p.code(CLEAR, size)
+    let prefix = color(rgb[0], rgb[1], rgb[2])
+    let i: u64 = 3
+    let n = rgb.len()
+    while i < n {
+        let byte = color(rgb[i], rgb[i + 1], rgb[i + 2])
+        i += 3
+        let key = prefix << 8 | byte
+        let slot = (key ^ key >> 7).to_u64() & (SLOTS - 1)
+        while table[slot] != EMPTY && table[slot] >> 12 != key {
+            slot = slot + 1 & (SLOTS - 1)
+        }
+        if table[slot] != EMPTY {
+            prefix = table[slot] & 4095
+            continue
+        }
+        p.code(prefix, size)
+        if next < MAX_CODES {
+            table[slot] = key << 12 | next
+            next += 1
+            // The decoder adds each entry one code later, hence the + 1.
+            if next == (1u32 << size) + 1 && size < 12 {
+                size += 1
+            }
+        } else {
+            p.code(CLEAR, size)
+            table = Vec.filled(SLOTS, EMPTY)
+            size = 9
+            next = FIRST_FREE
+        }
+        prefix = byte
+    }
+    p.code(prefix, size)
+    p.code(END, size)
+    Packer.finish(move p)
+}
+
+/// Everything before the first frame: size, palette and "loop forever".
+pub fn header(width: u64, height: u64) -> Vec<u8> {
+    let out: Vec<u8> = []
+    out.append_copy(std.bytes.of_str("GIF89a"))
+    push_u16(mut out, width)
+    push_u16(mut out, height)
+    out.push(0xf7)
+    out.push(0)
+    out.push(0)
+    for i in 0..256u64 {
+        let used = i < 252
+        out.push(if used { (i / 42 * 255 / 5).to_u8() } else { 0 })
+        out.push(if used { (i / 6 % 7 * 255 / 6).to_u8() } else { 0 })
+        out.push(if used { (i % 6 * 255 / 5).to_u8() } else { 0 })
+    }
+    out.push(0x21)
+    out.push(0xff)
+    out.push(11)
+    out.append_copy(std.bytes.of_str("NETSCAPE2.0\x03\x01\x00\x00\x00"))
+    out
+}
+
+pub fn encode(rgb: [u8], width: u64, height: u64, delays: Vec<u64>) -> Vec<u8> needs { std.tasks.Tasks } fails { BadInput } {
+    let size = width * height * 3
+    if size == 0 || width > 65535 || height > 65535 || rgb.len() != size * delays.len() {
+        fail BadInput { message: "${rgb.len()} bytes is not ${delays.len()} frames of ${width}x${height}" }
+    }
+    let order = [i for i in 0..delays.len()]
+    let frames = std.tasks.par_map_dynamic(order, 1) { i =>
+        frame(rgb[i * size..(i + 1) * size], width, height, delays[i])
+    }
+    let out = header(width, height)
+    for f in frames {
+        out.append_copy(f)
+    }
+    out.push(0x3b)
+    out
+}
+
+pub fn main() fails { BadInput, std.Malformed, std.Overflow, std.os.Errno, std.sys.IoError } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let args = std.os.args()
+        if args.len() != 5 {
+            fail BadInput { message: "usage: hoodgif FRAMES.rgb OUT.gif WIDTH HEIGHT DELAY,DELAY,..." }
+        }
+        let width = std.num.parse_u64(args[2])?
+        let height = std.num.parse_u64(args[3])?
+        let delays = [std.num.parse_u64(d)? for d in args[4].split(",")]
+        // Mapped, not read: each core loads only the frames it encodes.
+        let raw = std.sys.Fs.mmap_ro_os(std.path.OsPath.from_str(args[0]))?
+        let gif = try encode(raw.view_of(), width, height, delays)
+        std.ReadMap.close(move raw)?
+        std.sys.Fs.write(args[1], (move gif)?)?
+    }
+}

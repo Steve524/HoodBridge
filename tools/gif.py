@@ -1,12 +1,16 @@
-"""A small animated GIF writer, standard library only.
+"""A small animated GIF writer.
 
-  write(path, rgb_frames, width, height, delays_cs)
+  write_raw(raw_path, path, width, height, delays_cs)   a file of frames, fast
+  write(path, rgb_frames, width, height, delays_cs)     standard library only
 
-Each frame is raw RGB bytes (width * height * 3). Colors go to a fixed
-6x7x6 palette (252 colors, no dithering): fast in pure Python and fine for
-watching what the game did.
+write_raw runs native/hoodgif.exe (Blood, source beside it) and falls back to
+write when that can't run. Both make the same bytes. Each frame is raw RGB
+bytes (width * height * 3). Colors go to a fixed 6x7x6 palette (252 colors, no
+dithering): fast in pure Python and fine for watching what the game did.
 """
-import struct
+import pathlib, struct, subprocess, sys
+
+NATIVE = pathlib.Path(__file__).resolve().parent.parent / "native" / "hoodgif.exe"
 
 _R = bytes((v * 6 // 256) * 42 for v in range(256))
 _G = bytes((v * 7 // 256) * 6 for v in range(256))
@@ -79,3 +83,18 @@ def write(path, frames, width, height, delays_cs):
                 f.write(bytes((len(chunk),)) + chunk)
             f.write(b"\x00")
         f.write(b";")
+
+
+def write_raw(raw, path, width, height, delays_cs):
+    """GIF from a file of raw RGB frames in the folder of path."""
+    raw, path = pathlib.Path(raw), pathlib.Path(path)
+    try:
+        # Names, not paths: the folder may hold characters outside the code page.
+        subprocess.run([str(NATIVE), raw.name, path.name, str(width), str(height), ",".join(map(str, delays_cs))],
+                       cwd=raw.parent, check=True, capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW)
+        return
+    except (OSError, subprocess.CalledProcessError) as e:
+        print(f"[hoodbridge] {NATIVE.name} failed ({e}), encoding in Python", file=sys.stderr, flush=True)
+    size = width * height * 3
+    blob = raw.read_bytes()
+    write(path, (blob[i:i + size] for i in range(0, len(blob), size)), width, height, delays_cs)

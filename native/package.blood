@@ -1,0 +1,5 @@
+Package {
+    name: "hoodgif"
+    version: "0.1.0"
+    entry: "hoodgif.main"
+}

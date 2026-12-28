@@ -8,7 +8,7 @@ An MCP server for [HOOD](https://store.steampowered.com/app/5165390/HOOD/). Your
 AI agent ← MCP (stdio) → hood_mcp.py ← local TCP, token → hood_bridge mod → HOOD
 ```
 
-No extra installs beyond Python: the server uses only the standard library.
+No extra installs beyond Python: the server uses only the standard library, plus one small bundled program (`native/hoodgif.exe`) that makes GIFs fast. If that can't run, Python does the same job, slower.
 
 ## Requirements
 
@@ -103,5 +103,6 @@ The mod speaks [GABP](https://github.com/pardeike/GABP), so [GABS](https://githu
 
 - `mod/hood_bridge/`: the mod. `tools.json` lists the tools (shared with `hood_mcp.py`), `tools.gd` holds the handlers, `gabp_server.gd` the transport, and `main.gd` is the entry script.
 - `hood_mcp.py`: the MCP server. `tools/launch.py` starts the game. `tools/install.py` installs the mod.
+- `native/`: the GIF encoder, written in [Blood](https://github.com/anomalyco/blood). After changing it, rebuild `hoodgif.exe` in PowerShell from `native/`: `$env:BLOOD_CPU = "generic"; blood build -o hoodgif.exe`. `python -m unittest tests.test_gif` checks that it still matches the Python encoder byte for byte.
 - `python tools/smoke.py`: an end-to-end test against the real game, about 4 to 5 minutes.
 - `python tools/extract_reference.py`: copies HOOD's own scripts out of `HOOD.pck` into `reference/` (git-ignored) so you can read how the game works. Don't commit or share them.
