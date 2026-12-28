@@ -55,6 +55,7 @@ func _process(_delta: float) -> void:
 	if _server.is_connection_available():
 		var incoming := _server.take_connection()
 		if _peer == null:
+			_drop_pending()
 			_peer = incoming
 		else:
 			# Keep the authenticated client until the newcomer proves its token.
@@ -83,9 +84,6 @@ func _process_pending() -> void:
 	if _pending == null:
 		return
 	_pending.poll()
-	if Time.get_ticks_msec() - _pending_since > 5000:
-		_drop_pending()
-		return
 	var status := _pending.get_status()
 	if status == StreamPeerTCP.STATUS_ERROR or status == StreamPeerTCP.STATUS_NONE:
 		_drop_pending()
@@ -101,6 +99,8 @@ func _process_pending() -> void:
 	if head_end < 0:
 		if _pending_buf.size() > 4096:
 			_drop_pending()
+		elif Time.get_ticks_msec() - _pending_since > 5000:
+			_drop_pending()
 		return
 	var length := -1
 	for line: String in _pending_buf.slice(0, head_end).get_string_from_utf8().split("\r\n"):
@@ -111,6 +111,8 @@ func _process_pending() -> void:
 		return
 	var start := head_end + 4
 	if _pending_buf.size() < start + length:
+		if Time.get_ticks_msec() - _pending_since > 5000:
+			_drop_pending()
 		return
 	var msg: Variant = JSON.parse_string(_pending_buf.slice(start, start + length).get_string_from_utf8())
 	if not msg is Dictionary or String(msg.get("type", "")) != "request":
@@ -118,6 +120,7 @@ func _process_pending() -> void:
 		return
 	var params: Dictionary = msg.get("params", {}) if msg.get("params") is Dictionary else {}
 	if String(msg.get("method", "")) != "session/hello" or str(params.get("token", "")) != token or token == "":
+		log_fn.call("refused a client: bad or missing token")
 		_send_on(_pending, {"v": "gabp/1", "id": str(msg.get("id", "")), "type": "response",
 			"error": {"code": -32001, "message": "unauthorized"}})
 		_drop_pending()

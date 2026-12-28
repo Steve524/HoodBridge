@@ -61,12 +61,18 @@ def install_mod(src):
     manifest = src / "mod.json"
     if not manifest.is_file():
         raise FileNotFoundError(f"no mod.json in {src}")
-    mod_id = json.loads(manifest.read_text(encoding="utf-8")).get("id") or src.name
-    if not isinstance(mod_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]+", mod_id):
+    manifest_data = json.loads(manifest.read_text(encoding="utf-8"))
+    if not isinstance(manifest_data, dict):
+        raise ValueError("mod.json must contain an object")
+    raw_id = manifest_data.get("id")
+    mod_id = src.name if raw_id is None else raw_id
+    reserved = {"con", "prn", "aux", "nul", *(f"com{i}" for i in range(1, 10)), *(f"lpt{i}" for i in range(1, 10))}
+    if (not isinstance(mod_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]+", mod_id)
+            or mod_id.casefold() in reserved):
         raise ValueError(f"invalid mod id: {mod_id!r}")
     mods_dir = (USERDATA / "mods").resolve()
     dest = mods_dir / mod_id
-    if dest.parent.resolve() != mods_dir:
+    if dest.parent.resolve() != mods_dir or dest.is_symlink():
         raise ValueError(f"invalid mod destination: {dest}")
     if dest.resolve() != src:  # a mod developed in place is already there
         if dest.exists():

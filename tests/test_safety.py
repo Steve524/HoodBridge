@@ -9,7 +9,10 @@ from tools import install, launch
 
 
 class InstallSafetyTests(unittest.TestCase):
-    @given(st.text(min_size=1, max_size=40))
+    @given(st.one_of(
+        st.text(alphabet="abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-", min_size=1, max_size=40),
+        st.sampled_from(["..", "../keep.txt", "a\\\\b", "NUL", "CON", "COM1", "LPT9", "é"]),
+    ))
     def test_mod_id_is_a_single_safe_segment(self, mod_id):
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
@@ -24,7 +27,9 @@ class InstallSafetyTests(unittest.TestCase):
             old = install.USERDATA, install.MODS_CFG
             install.USERDATA, install.MODS_CFG = userdata, userdata / "mods.cfg"
             try:
-                safe = all(c in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-" for c in mod_id)
+                reserved = {"con", "prn", "aux", "nul", *(f"com{i}" for i in range(1, 10)), *(f"lpt{i}" for i in range(1, 10))}
+                safe = (all(c in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-" for c in mod_id)
+                        and mod_id.casefold() not in reserved)
                 if safe:
                     self.assertEqual(install.install_mod(src), mod_id)
                 else:
@@ -33,6 +38,23 @@ class InstallSafetyTests(unittest.TestCase):
                 self.assertEqual(sentinel.read_text(encoding="utf-8"), "keep")
             finally:
                 install.USERDATA, install.MODS_CFG = old
+
+    def test_non_string_ids_do_not_fall_back_to_source_name(self):
+        for raw_id in (False, 0, [], {}):
+            with tempfile.TemporaryDirectory() as tmp:
+                root = pathlib.Path(tmp)
+                src = root / "src"
+                src.mkdir()
+                (src / "mod.json").write_text(json.dumps({"id": raw_id}), encoding="utf-8")
+                userdata = root / "userdata"
+                (userdata / "mods").mkdir(parents=True)
+                old = install.USERDATA, install.MODS_CFG
+                install.USERDATA, install.MODS_CFG = userdata, userdata / "mods.cfg"
+                try:
+                    with self.assertRaises(ValueError):
+                        install.install_mod(src)
+                finally:
+                    install.USERDATA, install.MODS_CFG = old
 
 
 class SettingsSafetyTests(unittest.TestCase):

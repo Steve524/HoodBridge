@@ -129,6 +129,19 @@ def start(exe, game_args, visible=False, env=None, log=GODOT_LOG):
         restore_settings()
         raise
 
+    released = False
+    release_lock = threading.Lock()
+
+    def release_settings_once():
+        nonlocal released
+        with release_lock:
+            if released:
+                return
+            released = True
+        restore_settings()
+
+    proc.release_settings = release_settings_once
+
     def settle():
         try:
             hwnd = wait_for(lambda: find_window(proc.pid) or proc.poll() is not None, 60)
@@ -139,7 +152,7 @@ def start(exe, game_args, visible=False, env=None, log=GODOT_LOG):
                      and "[Mods]" in log.read_text(encoding="utf-8", errors="replace")), 60)
             time.sleep(2)
         finally:
-            restore_settings()
+            proc.release_settings()
 
     proc.settled = threading.Thread(target=settle, daemon=True)
     proc.settled.start()
@@ -163,7 +176,7 @@ def main(argv):
         if proc.poll() is None:
             proc.kill()
         proc.settled.join(5)
-        restore_settings()
+        proc.release_settings()
 
 
 if __name__ == "__main__":
