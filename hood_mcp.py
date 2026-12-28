@@ -248,10 +248,8 @@ def make_gif(data):
     """A recording comes back as raw RGB frames: encode recording.gif beside them."""
     raw = pathlib.Path(data.pop("raw"))
     delays = data.pop("delays_cs")
-    size = data["width"] * data["height"] * 3
-    blob = raw.read_bytes()
     out = raw.parent / "recording.gif"
-    gif.write(out, (blob[i:i + size] for i in range(0, len(blob), size)), data["width"], data["height"], delays)
+    gif.write_raw(raw, out, data["width"], data["height"], delays)
     raw.unlink()
     data["path"] = str(out)
 

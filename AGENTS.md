@@ -16,9 +16,12 @@ MCP server for HOOD: `hood_mcp.py` (stdlib-only MCP stdio server) talks GABP to 
 - GABS names tools `hood_<name>`. Don't prefix tool names in the mod.
 - The co-op client (`start_game` `coop`) writes its own log (`--log-file`, passed to the mod as `HOODBRIDGE_LOG`) and plays as `--account-id=local:hoodbridge-client`. Both instances share `mods_log.txt` and `settings.cfg`.
 - Recording slows game time when the window can't keep up by lowering `Engine.time_scale` and `physics_ticks_per_second` together, so each physics step stays 1/60 s. It must put both back.
+- GIFs are encoded by `native/hoodgif.exe` (Blood), with `tools/gif.py` as the fallback. Both must make the same bytes: change them together, and commit the rebuilt exe with its source. Build with `BLOOD_CPU=generic`, or it crashes on CPUs without AVX2.
 - No in-place mod reload: `ProjectSettings.load_resource_pack` can't unmount, and HOOD's loader answers a changed running mod with `RESTART_UPDATED`. Don't fake one.
 - GABS stop signals the Python launcher, which can't close. The `lifecycle` hooks in the generated config run `taskkill` on HOOD.exe instead.
 
 ## Checks
+
+`python -m unittest tests.test_gif` after any change to `native/` or `tools/gif.py`.
 
 `python tools/smoke.py` is the test: it launches the real game hidden, calls every tool, then starts a co-op pair. Run it after any change to the mod or tools. Expect about 4 to 5 minutes.
