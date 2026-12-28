@@ -192,6 +192,8 @@ def main(argv):
         data, err, _ = m.call("game_status")
         check("game_status", data.get("running") is True and data.get("connected") is True, json.dumps(data))
         check("wrong token refused", wrong_token_refused(port))
+        data, err, _ = m.call("status")
+        check("wrong token keeps the authenticated session", not err and data.get("in_world") is True, json.dumps(data))
         t0 = time.time()
         data, err, _ = m.call("restart_game")
         check("restart_game", not err and data.get("world") is True and data.get("port") != port, f"{time.time() - t0:.0f}s {json.dumps(data)}")

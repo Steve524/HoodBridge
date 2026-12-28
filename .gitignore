@@ -1,4 +1,5 @@
 gabs/
 __pycache__/
+.hypothesis/
 *.log
 reference/

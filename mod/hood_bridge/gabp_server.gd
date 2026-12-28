@@ -20,6 +20,9 @@ var _server := TCPServer.new()
 var _peer: StreamPeerTCP
 var _buf := PackedByteArray()
 var _authed := false
+var _pending: StreamPeerTCP
+var _pending_buf := PackedByteArray()
+var _pending_since := 0
 
 
 func _init() -> void:
@@ -44,15 +47,22 @@ func add_tool(descriptor: Dictionary, handler: Callable) -> void:
 
 func _exit_tree() -> void:
 	_drop()
+	_drop_pending()
 	_server.stop()
 
 
 func _process(_delta: float) -> void:
 	if _server.is_connection_available():
-		# One client at a time, the newest wins: GABS reconnects after giving up
-		# on a connection we may not have seen close yet (e.g. during a load).
-		_drop()
-		_peer = _server.take_connection()
+		var incoming := _server.take_connection()
+		if _peer == null:
+			_drop_pending()
+			_peer = incoming
+		else:
+			# Keep the authenticated client until the newcomer proves its token.
+			_drop_pending()
+			_pending = incoming
+			_pending_since = Time.get_ticks_msec()
+	_process_pending()
 	if _peer == null:
 		return
 	_peer.poll()
@@ -70,12 +80,78 @@ func _process(_delta: float) -> void:
 	_read_frames()
 
 
+func _process_pending() -> void:
+	if _pending == null:
+		return
+	_pending.poll()
+	var status := _pending.get_status()
+	if status == StreamPeerTCP.STATUS_ERROR or status == StreamPeerTCP.STATUS_NONE:
+		_drop_pending()
+		return
+	if status != StreamPeerTCP.STATUS_CONNECTED:
+		return
+	var n := _pending.get_available_bytes()
+	if n > 0:
+		var got: Array = _pending.get_data(n)
+		if int(got[0]) == OK:
+			_pending_buf.append_array(got[1])
+	var head_end := _find(_pending_buf, HEADER_END.to_utf8_buffer())
+	if head_end < 0:
+		if _pending_buf.size() > 4096:
+			_drop_pending()
+		elif Time.get_ticks_msec() - _pending_since > 5000:
+			_drop_pending()
+		return
+	var length := -1
+	for line: String in _pending_buf.slice(0, head_end).get_string_from_utf8().split("\r\n"):
+		if line.to_lower().begins_with("content-length:"):
+			length = line.get_slice(":", 1).strip_edges().to_int()
+	if length <= 0 or length > MAX_FRAME:
+		_drop_pending()
+		return
+	var start := head_end + 4
+	if _pending_buf.size() < start + length:
+		if Time.get_ticks_msec() - _pending_since > 5000:
+			_drop_pending()
+		return
+	var msg: Variant = JSON.parse_string(_pending_buf.slice(start, start + length).get_string_from_utf8())
+	if not msg is Dictionary or str(msg.get("type", "")) != "request":
+		_drop_pending()
+		return
+	var params: Dictionary = msg.get("params", {}) if msg.get("params") is Dictionary else {}
+	if str(msg.get("method", "")) != "session/hello" or str(params.get("token", "")) != token or token == "":
+		log_fn.call("refused a client: bad or missing token")
+		_send_on(_pending, {"v": "gabp/1", "id": str(msg.get("id", "")), "type": "response",
+			"error": {"code": -32001, "message": "unauthorized"}})
+		_drop_pending()
+		return
+	var id := str(msg.get("id", ""))
+	var old := _peer
+	_peer = _pending
+	_buf = _pending_buf.slice(start + length)
+	_pending = null
+	_pending_buf.clear()
+	_pending_since = 0
+	_authed = true
+	if old != null:
+		old.disconnect_from_host()
+	_reply(id, _welcome())
+
+
 func _drop() -> void:
 	if _peer != null:
 		_peer.disconnect_from_host()
 	_peer = null
 	_buf.clear()
 	_authed = false
+
+
+func _drop_pending() -> void:
+	if _pending != null:
+		_pending.disconnect_from_host()
+	_pending = null
+	_pending_buf.clear()
+	_pending_since = 0
 
 
 func _read_frames() -> void:
@@ -123,10 +199,10 @@ static func _find(hay: PackedByteArray, needle: PackedByteArray) -> int:
 
 
 func _handle(msg: Dictionary) -> void:
-	if String(msg.get("type", "")) != "request":
+	if str(msg.get("type", "")) != "request":
 		return
 	var id := str(msg.get("id", ""))
-	var method := String(msg.get("method", ""))
+	var method := str(msg.get("method", ""))
 	var params: Dictionary = msg.get("params", {}) if msg.get("params") is Dictionary else {}
 	if not _authed:
 		if method != "session/hello" or str(params.get("token", "")) != token or token == "":
@@ -190,7 +266,13 @@ func _reply_error(id: String, code: int, message: String) -> void:
 func _send(msg: Dictionary) -> void:
 	if _peer == null:
 		return
+	_send_on(_peer, msg)
+
+
+func _send_on(peer: StreamPeerTCP, msg: Dictionary) -> void:
+	if peer == null:
+		return
 	var body := JSON.stringify(msg).to_utf8_buffer()
 	var frame := ("Content-Length: %d\r\n\r\n" % body.size()).to_utf8_buffer()
 	frame.append_array(body)
-	_peer.put_data(frame)
+	peer.put_data(frame)

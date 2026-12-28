@@ -139,7 +139,7 @@ class Instance:
                 self.proc.wait(10)
         if self.proc is not None:
             self.proc.settled.join(5)
-            launch.restore_settings()
+            self.proc.release_settings()
         stopped = self.proc is not None
         self.proc = None
         return stopped
