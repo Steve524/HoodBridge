@@ -75,7 +75,7 @@ The default solo session never saves. With `menu: true` the game runs normally, 
 | `start_game` / `restart_game` / `stop_game` / `game_status` | Start (and install your mods), restart after an edit, stop, check the game |
 | `status` | Game version, in a world or not, FPS, day, clock, money |
 | `wait_for_world` | Waits until the world and local player are up |
-| `screenshot` | Saves a PNG of the game view or a SubViewport. Returns its path plus a small JPEG preview (`image: false` for the path only). With `seconds` or `frames`: records a GIF (or `format: frames` for PNGs) at a steady `fps`, optionally with a per-physics-tick `trace` CSV |
+| `screenshot` | Saves a PNG of the game view or a SubViewport. Returns its path plus a small JPEG preview (`image: false` for the path only). With `seconds` or `frames`: records a GIF (or `format: frames` for PNGs, `format: workshop` for a good-looking GIF under 1 MB) at a steady `fps`, optionally with a per-physics-tick `trace` CSV |
 | `player` | Position, facing, health, hunger, money, inventory |
 | `teleport` | Moves the player, reports where they landed |
 | `items` | Item ids and names, with a filter |
@@ -97,12 +97,12 @@ The default solo session never saves. With `menu: true` the game runs normally, 
 
 ## Using GABS instead
 
-The mod speaks [GABP](https://github.com/pardeike/GABP), so [GABS](https://github.com/pardeike/GABS) works too. `python tools/install.py --gabs` writes a GABS config dir to `gabs/`. Then run `gabs server --configDir <repo>\gabs` and use `games_start` / `games_connect` / `games_call_tool` with `hood.<tool>`. Through GABS, record with `format: frames` (hood_mcp.py does the GIF encoding), and `coop` isn't available.
+The mod speaks [GABP](https://github.com/pardeike/GABP), so [GABS](https://github.com/pardeike/GABS) works too. `python tools/install.py --gabs` writes a GABS config dir to `gabs/`. Then run `gabs server --configDir <repo>\gabs` and use `games_start` / `games_connect` / `games_call_tool` with `hood.<tool>`. Through GABS, record only with `format: frames` (hood_mcp.py does the GIF encoding), and `coop` isn't available.
 
 ## Development
 
 - `mod/hood_bridge/`: the mod. `tools.json` lists the tools (shared with `hood_mcp.py`), `tools.gd` holds the handlers, `gabp_server.gd` the transport, and `main.gd` is the entry script.
 - `hood_mcp.py`: the MCP server. `tools/launch.py` starts the game. `tools/install.py` installs the mod.
-- `native/`: the GIF encoder, written in [Blood](https://github.com/anomalyco/blood). After changing it, rebuild `hoodgif.exe` in PowerShell from `native/`: `$env:BLOOD_CPU = "generic"; blood build -o hoodgif.exe`. `python -m unittest tests.test_gif` checks that it still matches the Python encoder byte for byte.
+- `native/`: the GIF encoder, written in [Blood](https://github.com/anomalyco/blood). After changing it, rebuild `hoodgif.exe` in PowerShell from `native/`: `$env:BLOOD_CPU = "generic"; blood build -o hoodgif.exe`. `python -m unittest tests.test_gif` checks that it still matches the Python encoder byte for byte, and that Workshop GIFs decode and fit.
 - `python tools/smoke.py`: an end-to-end test against the real game, about 4 to 5 minutes.
 - `python tools/extract_reference.py`: copies HOOD's own scripts out of `HOOD.pck` into `reference/` (git-ignored) so you can read how the game works. Don't commit or share them.

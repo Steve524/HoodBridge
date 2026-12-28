@@ -2,6 +2,7 @@
 
   write_raw(raw_path, path, width, height, delays_cs)   a file of frames, fast
   write(path, rgb_frames, width, height, delays_cs)     standard library only
+  write_workshop(raw_path, path, width, height, delays_cs, max_bytes)   good-looking
 
 write_raw runs native/hoodgif.exe (Blood, source beside it) and falls back to
 write when that can't run. Both make the same bytes. Each frame is raw RGB
@@ -64,6 +65,8 @@ def lzw(data, min_size=8):
             size, next_code = min_size + 1, end + 1
         prefix = byte
     emit(prefix)
+    if next_code == 1 << size and size < 12:
+        size += 1  # the decoder just added its last entry
     emit(end)
     if bits:
         out.append(acc & 0xFF)
@@ -85,16 +88,36 @@ def write(path, frames, width, height, delays_cs):
         f.write(b";")
 
 
-def write_raw(raw, path, width, height, delays_cs):
-    """GIF from a file of raw RGB frames in the folder of path."""
+def _native(raw, path, width, height, delays_cs, *more):
+    """Runs hoodgif.exe and returns what it prints. RuntimeError says why it couldn't."""
     raw, path = pathlib.Path(raw), pathlib.Path(path)
     try:
         # Names, not paths: the folder may hold characters outside the code page.
-        subprocess.run([str(NATIVE), raw.name, path.name, str(width), str(height), ",".join(map(str, delays_cs))],
-                       cwd=raw.parent, check=True, capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW)
+        r = subprocess.run([str(NATIVE), raw.name, path.name, str(width), str(height), ",".join(map(str, delays_cs)), *map(str, more)],
+                           cwd=raw.parent, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                           creationflags=subprocess.CREATE_NO_WINDOW)
+    except OSError as e:
+        raise RuntimeError(f"{NATIVE.name} can't run: {e}")
+    if r.returncode:
+        raise RuntimeError(f"{NATIVE.name} failed: {(r.stderr.strip().splitlines() or [r.returncode])[0]}")
+    return r.stdout
+
+
+def write_workshop(raw, path, width, height, delays_cs, max_bytes):
+    """The best-looking GIF under max_bytes, with colors picked for the clip. It
+    may be smaller or drop frames to fit: returns (width, height, frames). Needs
+    hoodgif.exe; there is no Python version."""
+    return tuple(map(int, _native(raw, path, width, height, delays_cs, max_bytes).split()))
+
+
+def write_raw(raw, path, width, height, delays_cs):
+    """GIF from a file of raw RGB frames in the folder of path."""
+    try:
+        _native(raw, path, width, height, delays_cs)
         return
-    except (OSError, subprocess.CalledProcessError) as e:
-        print(f"[hoodbridge] {NATIVE.name} failed ({e}), encoding in Python", file=sys.stderr, flush=True)
+    except RuntimeError as e:
+        print(f"[hoodbridge] {e}. Encoding in Python", file=sys.stderr, flush=True)
+    raw = pathlib.Path(raw)
     size = width * height * 3
     blob = raw.read_bytes()
     write(path, (blob[i:i + size] for i in range(0, len(blob), size)), width, height, delays_cs)

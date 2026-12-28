@@ -20,6 +20,7 @@ BRIDGE_TOOLS = json.loads((ROOT / "mod" / "hood_bridge" / "tools.json").read_tex
 START_TIMEOUT = 180
 GAME_FLAGS = ["--no-workshop", "--no-intro"]
 CLIENT_LOG = launch.USERDATA / "logs" / "hoodbridge_client.log"
+WORKSHOP_BYTES = 1_000_000  # Steam refuses bigger preview images
 CLIENT_ACCOUNT = "local:hoodbridge-client"  # its own player, not the host's Steam account
 
 START_SCHEMA = {"type": "object", "properties": {
@@ -244,13 +245,20 @@ def free_port(kind):
         return s.getsockname()[1]
 
 
-def make_gif(data):
+def make_gif(data, workshop=False):
     """A recording comes back as raw RGB frames: encode recording.gif beside them."""
     raw = pathlib.Path(data.pop("raw"))
     delays = data.pop("delays_cs")
     out = raw.parent / "recording.gif"
-    gif.write_raw(raw, out, data["width"], data["height"], delays)
-    raw.unlink()
+    try:
+        if workshop:
+            data["width"], data["height"], data["frames"] = gif.write_workshop(
+                raw, out, data["width"], data["height"], delays, WORKSHOP_BYTES)
+            data["bytes"] = out.stat().st_size
+        else:
+            gif.write_raw(raw, out, data["width"], data["height"], delays)
+    finally:
+        raw.unlink()
     data["path"] = str(out)
 
 
@@ -279,9 +287,12 @@ def tool_result(name, args):
             data = game.status()
         elif any(t["name"] == name for t in BRIDGE_TOOLS):
             args = dict(args)
+            workshop = name == "screenshot" and args.get("format") == "workshop"
+            if workshop:
+                args.setdefault("max_width", 640)
             data = game.call(name, args, int(args.pop("instance", 1) or 1))
             if name == "screenshot" and "raw" in data:
-                make_gif(data)
+                make_gif(data, workshop)
         else:
             return {"content": [{"type": "text", "text": f"unknown tool: {name}"}], "isError": True}
     except Exception as e:  # every failure goes back to the agent as a tool error

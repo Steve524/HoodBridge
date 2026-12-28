@@ -1,7 +1,8 @@
 /// hoodgif: turns raw RGB frames into an animated GIF, one frame per CPU core.
 /// The same bytes as tools/gif.py, which HoodBridge uses when this isn't there.
+/// With MAX_BYTES: a good-looking GIF that fits (workshop.blood). Prints its size.
 ///
-///   hoodgif FRAMES.rgb OUT.gif WIDTH HEIGHT DELAY,DELAY,...
+///   hoodgif FRAMES.rgb OUT.gif WIDTH HEIGHT DELAY,DELAY,... [MAX_BYTES]
 namespace hoodgif
 
 const CLEAR: u32 = 256
@@ -17,7 +18,7 @@ const EMPTY: u32 = 0
 pub struct BadInput { pub message: str }
 
 /// Codes packed low bit first into GIF sub-blocks of up to 255 bytes.
-struct Packer {
+pub struct Packer {
     priv out: Vec<u8>
     priv acc: u64
     priv bits: u32
@@ -35,7 +36,7 @@ priv fn Packer.byte(mut p: Packer, b: u8) {
 }
 
 @inline
-priv fn Packer.code(mut p: Packer, code: u32, size: u32) {
+pub fn Packer.code(mut p: Packer, code: u32, size: u32) {
     p.acc = p.acc | (code.to_u64() << p.bits)
     p.bits += size
     while p.bits >= 8 {
@@ -46,7 +47,7 @@ priv fn Packer.code(mut p: Packer, code: u32, size: u32) {
 }
 
 /// The last block's length, then the empty block that ends the image.
-priv fn Packer.finish(move p: Packer) -> Vec<u8> {
+pub fn Packer.finish(move p: Packer) -> Vec<u8> {
     if p.bits > 0 {
         p.byte((p.acc & 255).to_u8())
     }
@@ -66,27 +67,30 @@ priv fn push_u16(mut out: Vec<u8>, x: u64) {
     out.push((x >> 8 & 255).to_u8())
 }
 
-/// One frame's GIF blocks: delay, image header and LZW data. `rgb` is not empty.
-pub fn frame(rgb: [u8], width: u64, height: u64, delay_cs: u64) -> Vec<u8> {
-    let out: Vec<u8> = Vec.with_capacity(rgb.len() / 4 + 64)
-    out.push(0x21)
-    out.push(0xf9)
-    out.push(4)
-    out.push(0)
+/// A frame's delay and image header, ready for LZW codes. With `keep`, palette
+/// index 255 leaves the last frame's pixel showing.
+pub fn Packer.image(width: u64, height: u64, delay_cs: u64, keep: bool) -> Packer {
+    let out: Vec<u8> = Vec.with_capacity(width * height / 2 + 64)
+    out.append_copy([0x21u8, 0xf9, 4, if keep { 5 } else { 0 }])
     push_u16(mut out, if delay_cs < 2 { 2 } else { delay_cs })
-    out.push(0)
-    out.push(0)
-    out.push(0x2c)
-    push_u16(mut out, 0)
-    push_u16(mut out, 0)
+    out.append_copy([if keep { 255u8 } else { 0 }, 0, 0x2c, 0, 0, 0, 0])
     push_u16(mut out, width)
     push_u16(mut out, height)
-    out.push(0)
-    out.push(8)
-    let block = out.len()
-    out.push(0)
-    let p = Packer { out: move out, acc: 0, bits: 0, block: block }
+    out.append_copy([0u8, 8, 0])
+    let block = out.len() - 1
+    Packer { out: move out, acc: 0, bits: 0, block: block }
+}
 
+/// The last string and the end code. The decoder adds one more entry in between,
+/// which can widen the end code.
+pub fn Packer.end(mut p: Packer, prefix: u32, size: u32, next: u32) {
+    p.code(prefix, size)
+    p.code(END, if next == 1u32 << size && size < 12 { size + 1 } else { size })
+}
+
+/// One frame's GIF blocks: delay, image header and LZW data. `rgb` is not empty.
+pub fn frame(rgb: [u8], width: u64, height: u64, delay_cs: u64) -> Vec<u8> {
+    let p = Packer.image(width, height, delay_cs, false)
     let table: Vec<u32> = Vec.filled(SLOTS, EMPTY)
     let size: u32 = 9
     let next = FIRST_FREE
@@ -122,43 +126,47 @@ pub fn frame(rgb: [u8], width: u64, height: u64, delay_cs: u64) -> Vec<u8> {
         }
         prefix = byte
     }
-    p.code(prefix, size)
-    p.code(END, size)
+    p.end(prefix, size, next)
     Packer.finish(move p)
 }
 
+/// The fixed 6x7x6 palette.
+priv fn fixed_palette() -> Vec<u8> {
+    let out: Vec<u8> = Vec.filled(768, 0)
+    for i in 0..252u64 {
+        out[i * 3] = (i / 42 * 255 / 5).to_u8()
+        out[i * 3 + 1] = (i / 6 % 7 * 255 / 6).to_u8()
+        out[i * 3 + 2] = (i % 6 * 255 / 5).to_u8()
+    }
+    out
+}
+
 /// Everything before the first frame: size, palette and "loop forever".
-pub fn header(width: u64, height: u64) -> Vec<u8> {
-    let out: Vec<u8> = []
-    out.append_copy(std.bytes.of_str("GIF89a"))
+priv fn header(width: u64, height: u64, palette: Vec<u8>) -> Vec<u8> {
+    let out = std.bytes.of_str("GIF89a")
     push_u16(mut out, width)
     push_u16(mut out, height)
-    out.push(0xf7)
-    out.push(0)
-    out.push(0)
-    for i in 0..256u64 {
-        let used = i < 252
-        out.push(if used { (i / 42 * 255 / 5).to_u8() } else { 0 })
-        out.push(if used { (i / 6 % 7 * 255 / 6).to_u8() } else { 0 })
-        out.push(if used { (i % 6 * 255 / 5).to_u8() } else { 0 })
-    }
-    out.push(0x21)
-    out.push(0xff)
-    out.push(11)
+    out.append_copy([0xf7u8, 0, 0])
+    out.append_copy(palette)
+    out.append_copy([0x21u8, 0xff, 11])
     out.append_copy(std.bytes.of_str("NETSCAPE2.0\x03\x01\x00\x00\x00"))
     out
 }
 
-pub fn encode(rgb: [u8], width: u64, height: u64, delays: Vec<u64>) -> Vec<u8> needs { std.tasks.Tasks } fails { BadInput } {
-    let size = width * height * 3
-    if size == 0 || width > 65535 || height > 65535 || rgb.len() != size * delays.len() {
+priv fn check_size(rgb: [u8], width: u64, height: u64, delays: Vec<u64>) fails { BadInput } {
+    if width == 0 || height == 0 || width > 65535 || height > 65535 || rgb.len() != width * height * 3 * delays.len() {
         fail BadInput { message: "${rgb.len()} bytes is not ${delays.len()} frames of ${width}x${height}" }
     }
+}
+
+pub fn encode(rgb: [u8], width: u64, height: u64, delays: Vec<u64>) -> Vec<u8> needs { std.tasks.Tasks } fails { BadInput } {
+    check_size(rgb, width, height, delays)?
+    let size = width * height * 3
     let order = [i for i in 0..delays.len()]
     let frames = std.tasks.par_map_dynamic(order, 1) { i =>
         frame(rgb[i * size..(i + 1) * size], width, height, delays[i])
     }
-    let out = header(width, height)
+    let out = header(width, height, fixed_palette())
     for f in frames {
         out.append_copy(f)
     }
@@ -166,17 +174,37 @@ pub fn encode(rgb: [u8], width: u64, height: u64, delays: Vec<u64>) -> Vec<u8> n
     out
 }
 
-pub fn main() fails { BadInput, std.Malformed, std.Overflow, std.os.Errno, std.sys.IoError } {
+pub fn main() -> u8 fails { std.Malformed, std.Overflow, std.os.Errno, std.sys.IoError } {
     provide { std.sys.Host, std.tasks.PoolTasks } {
-        let args = std.os.args()
-        if args.len() != 5 {
-            fail BadInput { message: "usage: hoodgif FRAMES.rgb OUT.gif WIDTH HEIGHT DELAY,DELAY,..." }
+        run() catch {
+            BadInput { message } => {
+                std.sys.Stdio.eprintln(message)
+                return 1
+            }
+            _ => ?
         }
-        let width = std.num.parse_u64(args[2])?
-        let height = std.num.parse_u64(args[3])?
-        let delays = [std.num.parse_u64(d)? for d in args[4].split(",")]
-        // Mapped, not read: each core loads only the frames it encodes.
-        let raw = std.sys.Fs.mmap_ro_os(std.path.OsPath.from_str(args[0]))?
+    }
+    0
+}
+
+priv fn run() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { BadInput, std.Malformed, std.Overflow, std.os.Errno, std.sys.IoError } {
+    let args = std.os.args()
+    if args.len() != 5 && args.len() != 6 {
+        fail BadInput { message: "usage: hoodgif FRAMES.rgb OUT.gif WIDTH HEIGHT DELAY,DELAY,... [MAX_BYTES]" }
+    }
+    let width = std.num.parse_u64(args[2])?
+    let height = std.num.parse_u64(args[3])?
+    let delays = [std.num.parse_u64(d)? for d in args[4].split(",")]
+    let max_bytes = if args.len() == 6 { std.num.parse_u64(args[5])? } else { 0 }
+    // Mapped, not read: each core loads only the frames it encodes.
+    let raw = std.sys.Fs.mmap_ro_os(std.path.OsPath.from_str(args[0]))?
+    if max_bytes > 0 {
+        let clip = try fit(raw.view_of(), width, height, delays, max_bytes)
+        std.ReadMap.close(move raw)?
+        let clip = (move clip)?
+        std.sys.Fs.write(args[1], clip.gif)?
+        std.sys.Stdio.write_out("${clip.width} ${clip.height} ${clip.frames}\n")?
+    } else {
         let gif = try encode(raw.view_of(), width, height, delays)
         std.ReadMap.close(move raw)?
         std.sys.Fs.write(args[1], (move gif)?)?

@@ -1,0 +1,380 @@
+/// Workshop GIFs: the clip's own 255 colors, at the largest size that
+/// fits a byte limit. Slower than `encode`, and there is no Python twin.
+namespace hoodgif
+
+/// The palette index for "keep what the last frame showed here".
+const KEEP: u8 = 255
+const COLORS: u64 = 255
+const FAR: u32 = 0xffff_ffff
+const NO_CODE: u16 = 0
+
+/// A color and how many pixels have it.
+@derive(Copy)
+struct Bin {
+    rgb: [f64; 3]
+    count: f64
+}
+
+/// Squared distance that counts a shift in hue more than one in brightness.
+@inline
+priv fn apart(a: [f64; 3], b: [f64; 3]) -> f64 {
+    let r = a[0] - b[0]
+    let g = a[1] - b[1]
+    let bl = a[2] - b[2]
+    2.0 * r * r + 4.0 * g * g + 3.0 * bl * bl + 6.0 * (r - g) * (r - g) + 3.0 * (bl - g) * (bl - g)
+}
+
+/// The clip's colors in 64 steps a channel, from every 7th pixel. Counts are
+/// square roots, so a small red car keeps its red next to a big dark street.
+priv fn histogram(rgb: [u8]) -> Vec<Bin> {
+    let sums: Vec<Bin> = Vec.filled(262_144, Bin { rgb: [0.0, 0.0, 0.0], count: 0.0 })
+    let i: u64 = 0
+    while i + 2 < rgb.len() {
+        let at = (rgb[i].to_u64() >> 2 << 12) | (rgb[i + 1].to_u64() >> 2 << 6) | rgb[i + 2].to_u64() >> 2
+        for c in 0..3u64 {
+            sums[at].rgb[c] += rgb[i + c].to_f64()
+        }
+        sums[at].count += 1.0
+        i += 21
+    }
+    let out: Vec<Bin> = []
+    for s in sums {
+        if s.count > 0.0 {
+            out.push(Bin { rgb: [s.rgb[0] / s.count, s.rgb[1] / s.count, s.rgb[2] / s.count], count: s.count.sqrt() })
+        }
+    }
+    out
+}
+
+/// A run of bins, its mean, and the channel that varies most.
+@derive(Copy)
+struct Group {
+    from: u64
+    to: u64
+    mean: [f64; 3]
+    axis: u64
+    spread: f64
+}
+
+priv fn group(bins: Vec<Bin>, from: u64, to: u64) -> Group {
+    let n = 0.0
+    let sum = [0.0f64, 0.0, 0.0]
+    let square = [0.0f64, 0.0, 0.0]
+    for i in from..to {
+        let b = bins[i]
+        n += b.count
+        for c in 0..3u64 {
+            sum[c] += b.rgb[c] * b.count
+            square[c] += b.rgb[c] * b.rgb[c] * b.count
+        }
+    }
+    let g = Group { from: from, to: to, mean: [sum[0] / n, sum[1] / n, sum[2] / n], axis: 0, spread: 0.0 }
+    for c in 0..3u64 {
+        let spread = square[c] - sum[c] * sum[c] / n
+        if to - from > 1 && spread > g.spread {
+            g.spread = spread
+            g.axis = c
+        }
+    }
+    g
+}
+
+/// Up to 255 colors for the clip: split the most varied group until there are
+/// enough, then let k-means settle them.
+priv fn pick_colors(rgb: [u8]) -> Vec<[f64; 3]> {
+    let bins = histogram(rgb)
+    let groups: Vec<Group> = [group(bins, 0, bins.len())]
+    while groups.len() < COLORS {
+        let worst: u64 = 0
+        for i in 0..groups.len() {
+            if groups[i].spread > groups[worst].spread {
+                worst = i
+            }
+        }
+        let g = groups[worst]
+        if g.spread < 0.001 {
+            break
+        }
+        let mid = g.from
+        for i in g.from..g.to {
+            if bins[i].rgb[g.axis] < g.mean[g.axis] {
+                let b = bins[i]
+                bins[i] = bins[mid]
+                bins[mid] = b
+                mid += 1
+            }
+        }
+        if mid == g.from || mid == g.to {
+            groups[worst].spread = 0.0
+            continue
+        }
+        groups[worst] = group(bins, g.from, mid)
+        groups.push(group(bins, mid, g.to))
+    }
+    let colors: Vec<[f64; 3]> = [g.mean for g in groups]
+    for _round in 0..6u64 {
+        let sums: Vec<Bin> = Vec.filled(colors.len(), Bin { rgb: [0.0, 0.0, 0.0], count: 0.0 })
+        for b in bins {
+            let at = nearest(colors, b.rgb)
+            for c in 0..3u64 {
+                sums[at].rgb[c] += b.rgb[c] * b.count
+            }
+            sums[at].count += b.count
+        }
+        for i in 0..colors.len() {
+            let s = sums[i]
+            if s.count > 0.0 {
+                colors[i] = [s.rgb[0] / s.count, s.rgb[1] / s.count, s.rgb[2] / s.count]
+            }
+        }
+    }
+    colors
+}
+
+priv fn nearest(colors: Vec<[f64; 3]>, x: [f64; 3]) -> u64 {
+    let best: u64 = 0
+    let least = apart(colors[0], x)
+    for i in 1..colors.len() {
+        let d = apart(colors[i], x)
+        if d < least {
+            least = d
+            best = i
+        }
+    }
+    best
+}
+
+pub struct Palette {
+    priv rgb: Vec<u8>
+    /// The nearest color for each of 64 steps a channel.
+    priv lookup: Vec<u8>
+    /// Weighted squared distance between two colors, at `a << 8 | b`.
+    priv apart: Vec<u32>
+}
+
+pub fn Palette.of(rgb: [u8]) -> Palette needs { std.tasks.Tasks } {
+    let colors = pick_colors(rgb)
+    let bytes: Vec<u8> = Vec.filled(768, 0)
+    let far: Vec<u32> = Vec.filled(65_536, FAR)
+    for i in 0..colors.len() {
+        for c in 0..3u64 {
+            bytes[i * 3 + c] = (colors[i][c] + 0.5).to_u8()
+        }
+        for j in 0..colors.len() {
+            far[i << 8 | j] = apart(colors[i], colors[j]).to_u32()
+        }
+    }
+    far[KEEP.to_u64() << 8 | KEEP.to_u64()] = 0
+    let lookup: Vec<u8> = Vec.filled(262_144, 0)
+    std.tasks.par_for_chunks_mut(mut lookup, 4096) { r, mut plane =>
+        for i in 0..plane.len() {
+            let x = [(r * 4 + 2).to_f64(), ((i >> 6) * 4 + 2).to_f64(), ((i & 63) * 4 + 2).to_f64()]
+            plane[i] = nearest(colors, x).to_u8()
+        }
+    }
+    Palette { rgb: move bytes, lookup: move lookup, apart: move far }
+}
+
+@derive(Copy)
+pub struct Settings {
+    pub width: u64
+    /// Use every nth frame.
+    pub every: u64
+    /// How different a pixel may be and still keep the last frame's color.
+    pub hold: u32
+    /// How different a pixel may be and still reuse a longer LZW string.
+    pub loss: u32
+}
+
+/// One frame scaled down by area average, as palette indexes.
+priv fn shrink(rgb: [u8], width: u64, height: u64, w: u64, h: u64, p: Palette) -> Vec<u8> {
+    let sums: Vec<u64> = Vec.filled(w * h * 3, 0)
+    let row: Vec<u64> = Vec.filled(w * 3, 0)
+    for y in 0..height {
+        // Source pixel s covers s*w..(s+1)*w; output pixel x covers x*width..(x+1)*width.
+        for i in 0..row.len() {
+            row[i] = 0
+        }
+        let x: u64 = 0
+        for s in 0..width {
+            let at = (y * width + s) * 3
+            let left = s * w
+            let end = left + w
+            while left < end {
+                let edge = (x + 1) * width
+                let stop = if edge < end { edge } else { end }
+                for c in 0..3u64 {
+                    row[x * 3 + c] += rgb[at + c].to_u64() * (stop - left)
+                }
+                left = stop
+                if stop == edge {
+                    x += 1
+                }
+            }
+        }
+        let top = y * h
+        let bottom = top + h
+        while top < bottom {
+            let out = top / height
+            let edge = (out + 1) * height
+            let stop = if edge < bottom { edge } else { bottom }
+            for i in 0..row.len() {
+                sums[out * w * 3 + i] += row[i] * (stop - top)
+            }
+            top = stop
+        }
+    }
+    let area = width * height
+    let out: Vec<u8> = Vec.with_capacity(w * h)
+    for i in 0..w * h {
+        let at: u64 = 0
+        for c in 0..3u64 {
+            at = at << 6 | sums[i * 3 + c] / area >> 2
+        }
+        out.push(p.lookup[at])
+    }
+    out
+}
+
+/// LZW that may swap a pixel for a close color when that extends a known string.
+priv fn squeeze(px: Vec<u8>, move p: Packer, apart: Vec<u32>, loss: u32) -> Vec<u8> {
+    // Each code's first child, next sibling and last pixel.
+    let child: Vec<u16> = Vec.filled(4096, NO_CODE)
+    let sibling: Vec<u16> = Vec.filled(4096, NO_CODE)
+    let last: Vec<u8> = Vec.filled(4096, 0)
+    let size: u32 = 9
+    let next = FIRST_FREE
+    p.code(CLEAR, size)
+    let prefix = px[0].to_u64()
+    for i in 1..px.len() {
+        let want = px[i]
+        let found = NO_CODE
+        let least = loss + 1
+        let c = child[prefix]
+        while c != NO_CODE {
+            let d = apart[want.to_u64() << 8 | last[c.to_u64()].to_u64()]
+            if d < least {
+                least = d
+                found = c
+                if d == 0 {
+                    break
+                }
+            }
+            c = sibling[c.to_u64()]
+        }
+        if found != NO_CODE {
+            prefix = found.to_u64()
+            continue
+        }
+        p.code(prefix.to_u32(), size)
+        if next < MAX_CODES {
+            last[next.to_u64()] = want
+            sibling[next.to_u64()] = child[prefix]
+            child[prefix] = next.to_u16()
+            next += 1
+            if next == (1u32 << size) + 1 && size < 12 {
+                size += 1
+            }
+        } else {
+            p.code(CLEAR, size)
+            for j in 0..4096u64 {
+                child[j] = NO_CODE
+            }
+            size = 9
+            next = FIRST_FREE
+        }
+        prefix = want.to_u64()
+    }
+    p.end(prefix.to_u32(), size, next)
+    Packer.finish(move p)
+}
+
+pub struct Clip {
+    pub gif: Vec<u8>
+    pub width: u64
+    pub height: u64
+    pub frames: u64
+}
+
+pub fn render(rgb: [u8], width: u64, height: u64, delays: Vec<u64>, p: Palette, s: Settings) -> Clip needs { std.tasks.Tasks } {
+    let h = (height * s.width + width / 2) / width
+    let h = if h == 0 { 1 } else { h }
+    let size = width * height * 3
+    let picked = [i for i in 0..delays.len() if i % s.every == 0]
+    let frames = std.tasks.par_map_dynamic(picked, 1) { i =>
+        shrink(rgb[i * size..(i + 1) * size], width, height, s.width, h, p)
+    }
+    // Pixels that barely change keep the color already on screen.
+    let shown = frames[0].clone()
+    for f in 1..frames.len() {
+        for i in 0..shown.len() {
+            let new = frames[f][i]
+            if p.apart[shown[i].to_u64() << 8 | new.to_u64()] <= s.hold {
+                frames[f][i] = KEEP
+            } else {
+                shown[i] = new
+            }
+        }
+    }
+    let order = [i for i in 0..frames.len()]
+    let images = std.tasks.par_map_dynamic(order, 1) { i =>
+        let delay: u64 = 0
+        for j in picked[i]..picked[i] + s.every {
+            if j < delays.len() {
+                delay += delays[j]
+            }
+        }
+        squeeze(frames[i], Packer.image(s.width, h, delay, true), p.apart, s.loss)
+    }
+    let out = header(s.width, h, p.rgb)
+    for f in images {
+        out.append_copy(f)
+    }
+    out.push(0x3b)
+    Clip { gif: move out, width: s.width, height: h, frames: picked.len() }
+}
+
+/// The widest clip that fits: `width`, or `least` plus steps of 16. `.None` if none does.
+priv fn widest(rgb: [u8], width: u64, height: u64, delays: Vec<u64>, p: Palette, every: u64, least: u64, max_bytes: u64) -> Option<Clip> needs { std.tasks.Tasks } {
+    let best: Option<Clip> = .None
+    let low: u64 = 0
+    let top = (width - least + 15) / 16
+    let high = top + 1
+    while low < high {
+        // The full size first: a short clip often fits as it is.
+        let step = if high > top { top } else { (low + high) / 2 }
+        let w = if step == top { width } else { least + step * 16 }
+        let clip = render(rgb, width, height, delays, p, Settings { width: w, every: every, hold: 150, loss: 1500 })
+        if clip.gif.len() <= max_bytes {
+            best = .Some(move clip)
+            low = step + 1
+        } else {
+            high = step
+        }
+    }
+    best
+}
+
+/// The best clip under `max_bytes`: wide and smooth, then fewer frames (never
+/// under 10 a second), then narrow.
+pub fn fit(rgb: [u8], width: u64, height: u64, delays: Vec<u64>, max_bytes: u64) -> Clip needs { std.tasks.Tasks } fails { BadInput } {
+    check_size(rgb, width, height, delays)?
+    let p = Palette.of(rgb)
+    let total: u64 = 0
+    for d in delays {
+        total += d
+    }
+    let slowest = 10 * delays.len() / (if total == 0 { 1 } else { total })
+    let slowest = if slowest == 0 { 1 } else { slowest }
+    let good = if width < 400 { width } else { 400 }
+    for every in 1..=slowest {
+        if widest(rgb, width, height, delays, p, every, good, max_bytes) is .Some(clip) {
+            return clip
+        }
+    }
+    let small = if width < 160 { width } else { 160 }
+    if widest(rgb, width, height, delays, p, slowest, small, max_bytes) is .Some(clip) {
+        return clip
+    }
+    fail BadInput { message: "too long to fit in $max_bytes bytes: record fewer seconds" }
+}
