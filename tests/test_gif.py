@@ -78,17 +78,18 @@ class Gif(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             d = pathlib.Path(d)
             (d / "frames.rgb").write_bytes(b"".join(frames))
-            for limit in (1_000_000, 7_000):
+            for limit in (7_000, 1_000_000):
                 w, h, n = gif.write_workshop(d / "frames.rgb", d / "out.gif", W, H, [5] * 12, limit)
                 blob = (d / "out.gif").read_bytes()
                 self.assertLessEqual(len(blob), limit)
                 width, height, palette, shown = read_gif(blob)
                 self.assertEqual((width, height, len(shown), sum(f[0] for f in shown)), (w, h, n, 60))
-            self.assertLess(n, 12)  # the small limit costs frames
+                self.assertEqual(n < 12, limit == 7_000)  # the small limit costs frames
             with self.assertRaisesRegex(RuntimeError, "fewer seconds"):
                 gif.write_workshop(d / "frames.rgb", d / "out.gif", W, H, [5] * 12, 2_000)
-            gif.write_workshop(d / "frames.rgb", d / "out.gif", W, H, [5] * 12, 1_000_000)
-            _, _, palette, shown = read_gif((d / "out.gif").read_bytes())
+            # Any width stays whole when it fits, not only 400 + 16n.
+            (d / "frames.rgb").write_bytes(bytes(415 * 20 * 3))
+            self.assertEqual(gif.write_workshop(d / "frames.rgb", d / "out.gif", 415, 20, [5], 1_000_000), (415, 20, 1))
         screen = bytearray(W * H)
         for want, (_, keep, px) in zip(frames, shown):
             screen = bytearray(s if p == keep else p for s, p in zip(screen, px))

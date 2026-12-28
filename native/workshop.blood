@@ -334,15 +334,17 @@ pub fn render(rgb: [u8], width: u64, height: u64, delays: Vec<u64>, p: Palette, 
     Clip { gif: move out, width: s.width, height: h, frames: picked.len() }
 }
 
-/// The widest clip, in steps of 16 from `least`, that fits. `.None` if none does.
+/// The widest clip that fits: `width`, or `least` plus steps of 16. `.None` if none does.
 priv fn widest(rgb: [u8], width: u64, height: u64, delays: Vec<u64>, p: Palette, every: u64, least: u64, max_bytes: u64) -> Option<Clip> needs { std.tasks.Tasks } {
     let best: Option<Clip> = .None
     let low: u64 = 0
-    let high = (width - least) / 16 + 1
+    let top = (width - least + 15) / 16
+    let high = top + 1
     while low < high {
         // The full size first: a short clip often fits as it is.
-        let step = if best.is_none() && high * 16 + least > width { high - 1 } else { (low + high) / 2 }
-        let clip = render(rgb, width, height, delays, p, Settings { width: least + step * 16, every: every, hold: 150, loss: 1500 })
+        let step = if high > top { top } else { (low + high) / 2 }
+        let w = if step == top { width } else { least + step * 16 }
+        let clip = render(rgb, width, height, delays, p, Settings { width: w, every: every, hold: 150, loss: 1500 })
         if clip.gif.len() <= max_bytes {
             best = .Some(move clip)
             low = step + 1
